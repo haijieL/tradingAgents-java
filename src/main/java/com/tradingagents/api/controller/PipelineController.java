@@ -38,6 +38,7 @@ public class PipelineController {
                 .map(node -> {
                     if (patch.getDisplayName() != null) node.setDisplayName(patch.getDisplayName());
                     if (patch.getSystemPrompt() != null) node.setSystemPrompt(patch.getSystemPrompt());
+                    if (patch.getUserPromptTemplate() != null) node.setUserPromptTemplate(patch.getUserPromptTemplate());
                     if (patch.getContextType() != null) node.setContextType(patch.getContextType());
                     if (patch.getStageOrder() != null) node.setStageOrder(patch.getStageOrder());
                     if (patch.getPositionInStage() != null) node.setPositionInStage(patch.getPositionInStage());
