@@ -4,11 +4,14 @@ import com.tradingagents.api.dto.AnalysisRequest;
 import com.tradingagents.api.dto.AnalysisResponse;
 import com.tradingagents.api.entity.AnalysisReport;
 import com.tradingagents.api.repository.AnalysisReportRepository;
-import com.tradingagents.config.AgentModelConfigService;
 import com.tradingagents.core.event.GraphEvent;
-import com.tradingagents.core.graph.AgentGraph;
-import com.tradingagents.core.graph.GraphExecutor;
+import com.tradingagents.core.graph.GraphRunContext;
 import com.tradingagents.core.graph.PipelineService;
+import com.tradingagents.core.graph.RunMetrics;
+import com.tradingagents.core.graph.SaaGraphRunner;
+import com.tradingagents.core.graph.SaaPipelineGraph;
+import com.tradingagents.core.graph.StageSpec;
+import com.tradingagents.core.graph.StateKeys;
 import com.tradingagents.core.state.AgentState;
 import com.tradingagents.data.entity.StockInfo;
 import com.tradingagents.data.provider.EastmoneyDataProvider;
@@ -26,11 +29,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * 分析服务 - 编排数据准备 + RAG经验召回 + 图执行 + 断点续连 + 报告持久化
+ * 分析服务 - 编排数据准备 + RAG经验召回 + 单图执行（SAA StateGraph）+ 断点续连 + 报告持久化。
+ * 断点契约不变：analysis_report.stage + state_snapshot JSON（键名与旧快照兼容），
+ * resume 通过入口条件边路由（StateKeys.RESUME_STAGE）跳过已完成阶段。
  */
 @Service
 public class AnalysisService {
@@ -46,7 +52,6 @@ public class AnalysisService {
     private final TencentDataProvider tencentProvider;
     private final AnalysisReportRepository reportRepository;
     private final AgentMemoryService memoryService;
-    private final AgentModelConfigService modelConfigService;
     private final ObjectMapper objectMapper;
 
     public AnalysisService(PipelineService pipelineService,
@@ -57,8 +62,7 @@ public class AnalysisService {
                            ClsTelegraphProvider clsProvider,
                            TencentDataProvider tencentProvider,
                            AnalysisReportRepository reportRepository,
-                           AgentMemoryService memoryService,
-                           AgentModelConfigService modelConfigService) {
+                           AgentMemoryService memoryService) {
         this.pipelineService = pipelineService;
         this.marketDataService = marketDataService;
         this.newsProvider = newsProvider;
@@ -68,10 +72,12 @@ public class AnalysisService {
         this.tencentProvider = tencentProvider;
         this.reportRepository = reportRepository;
         this.memoryService = memoryService;
-        this.modelConfigService = modelConfigService;
         this.objectMapper = new ObjectMapper();
         this.objectMapper.registerModule(new JavaTimeModule());
     }
+
+    /** 单次执行的产物：图终态数据 + 执行度量 */
+    private record GraphRunResult(Map<String, Object> data, RunMetrics metrics) {}
 
     /**
      * 执行完整分析 (流式，带事件回调 + 断点保存)
@@ -87,17 +93,18 @@ public class AnalysisService {
         try {
             AgentState state = prepareState(request, eventListener);
             report.setStockName(state.getStockName());
-            report.setRecalledMemories(state.getRecalledMemories());
+            report.setRecalledMemories(state.getContext(StateKeys.RECALLED_MEMORIES));
 
-            executeGraphWithCheckpoint(state, eventListener, 0, report);
+            GraphRunResult runResult = executeGraphWithCheckpoint(state, eventListener, 0, report);
 
             long totalMs = System.currentTimeMillis() - start;
-            AnalysisResponse response = AnalysisResponse.from(state, totalMs, report.getId());
+            AnalysisResponse response = AnalysisResponse.from(runResult.data(), runResult.metrics(),
+                    totalMs, report.getId(), state.getAnalysisTime());
 
-            finalizeReport(report, state, totalMs);
+            finalizeReport(report, runResult.data(), runResult.metrics(), totalMs);
             reportRepository.save(report);
 
-            storeMemory(state);
+            storeMemory(runResult.data());
 
             return response;
         } catch (Exception e) {
@@ -126,19 +133,20 @@ public class AnalysisService {
 
         try {
             AgentState state = restoreState(report);
-            int resumeStage = getResumeStageIndex(report.getStage(), state);
+            int resumeStage = getResumeStageIndex(report.getStage(), state.getEnabledAgents());
 
             log.info("Resuming analysis for {} from stage {} (index={})",
                     report.getStockCode(), report.getStage(), resumeStage);
 
-            executeGraphWithCheckpoint(state, eventListener, resumeStage, report);
+            GraphRunResult runResult = executeGraphWithCheckpoint(state, eventListener, resumeStage, report);
 
             long totalMs = System.currentTimeMillis() - start;
-            AnalysisResponse response = AnalysisResponse.from(state, totalMs, report.getId());
+            AnalysisResponse response = AnalysisResponse.from(runResult.data(), runResult.metrics(),
+                    totalMs, report.getId(), state.getAnalysisTime());
 
-            finalizeReport(report, state, totalMs);
+            finalizeReport(report, runResult.data(), runResult.metrics(), totalMs);
             reportRepository.save(report);
-            storeMemory(state);
+            storeMemory(runResult.data());
 
             return response;
         } catch (Exception e) {
@@ -158,70 +166,78 @@ public class AnalysisService {
 
     // ===== 内部方法 =====
 
-    private void executeGraphWithCheckpoint(AgentState state, Consumer<GraphEvent> listener,
-                                            int startFrom, AnalysisReport report) {
-        AgentGraph graph = pipelineService.buildGraph(state.getEnabledAgents());
-        GraphExecutor executor = new GraphExecutor(graph, listener, modelConfigService);
-        executor.execute(state, startFrom, (stageIndex, stageId) -> {
+    private GraphRunResult executeGraphWithCheckpoint(AgentState state, Consumer<GraphEvent> listener,
+                                                     int startFrom, AnalysisReport report) {
+        RunMetrics metrics = new RunMetrics();
+        metrics.addTokens(state.getTokenSeed());
+        GraphRunContext run = new GraphRunContext(listener, metrics, (stageIndex, stageId, data) -> {
             try {
                 report.setStage(stageId);
-                report.setStateSnapshot(serializeState(state));
-                report.setStockName(state.getStockName());
-                report.setMarketReport(state.getMarketReport());
-                report.setNewsReport(state.getNewsReport());
-                report.setSocialReport(state.getSocialReport());
-                report.setFundamentalReport(state.getFundamentalReport());
-                report.setResearchDecision(state.getResearchDecision());
-                report.setTradeDecision(state.getTradeDecision());
-                report.setFinalDecision(state.getFinalDecision());
+                report.setStateSnapshot(serializeState(data, metrics));
+                report.setStockName(StateKeys.str(data, StateKeys.STOCK_NAME));
+                report.setMarketReport(StateKeys.str(data, StateKeys.MARKET_REPORT));
+                report.setNewsReport(StateKeys.str(data, StateKeys.NEWS_REPORT));
+                report.setSocialReport(StateKeys.str(data, StateKeys.SOCIAL_REPORT));
+                report.setFundamentalReport(StateKeys.str(data, StateKeys.FUNDAMENTAL_REPORT));
+                report.setResearchDecision(StateKeys.str(data, StateKeys.RESEARCH_DECISION));
+                report.setTradeDecision(StateKeys.str(data, StateKeys.TRADE_DECISION));
+                report.setFinalDecision(StateKeys.str(data, StateKeys.FINAL_DECISION));
                 reportRepository.save(report);
                 log.info("Checkpoint saved: stage={} (index={})", stageId, stageIndex);
             } catch (Exception e) {
                 log.warn("Failed to save checkpoint at stage {}", stageId, e);
             }
         });
+
+        SaaPipelineGraph pipeline = pipelineService.buildGraph(state.getEnabledAgents(), run);
+        Map<String, Object> inputs = state.toInputs();
+        inputs.put(StateKeys.RESUME_STAGE, startFrom);
+
+        SaaGraphRunner runner = new SaaGraphRunner(pipeline, run, state.getStockCode());
+        return new GraphRunResult(runner.invoke(inputs), metrics);
     }
 
-    private void finalizeReport(AnalysisReport report, AgentState state, long totalMs) {
+    private void finalizeReport(AnalysisReport report, Map<String, Object> data,
+                                RunMetrics metrics, long totalMs) {
         report.setStatus("COMPLETED");
         report.setDurationMs(totalMs);
-        report.setMarketReport(state.getMarketReport());
-        report.setNewsReport(state.getNewsReport());
-        report.setSocialReport(state.getSocialReport());
-        report.setFundamentalReport(state.getFundamentalReport());
-        report.setBullArguments(state.getDebateHistory());
-        report.setBearArguments(String.join("\n\n---\n\n", state.getBearArguments()));
-        report.setResearchDecision(state.getResearchDecision());
-        report.setTradeDecision(state.getTradeDecision());
-        report.setRiskDebate(state.getRiskDebateHistory());
-        report.setFinalDecision(state.getFinalDecision());
-        report.setRecalledMemories(state.getRecalledMemories());
-        report.setTotalTokens(state.getTotalTokens());
+        report.setMarketReport(StateKeys.str(data, StateKeys.MARKET_REPORT));
+        report.setNewsReport(StateKeys.str(data, StateKeys.NEWS_REPORT));
+        report.setSocialReport(StateKeys.str(data, StateKeys.SOCIAL_REPORT));
+        report.setFundamentalReport(StateKeys.str(data, StateKeys.FUNDAMENTAL_REPORT));
+        report.setBullArguments(AnalysisResponse.bullBearHistory(data));
+        report.setBearArguments(String.join("\n\n---\n\n", strList(data, StateKeys.BEAR_ARGUMENTS)));
+        report.setResearchDecision(StateKeys.str(data, StateKeys.RESEARCH_DECISION));
+        report.setTradeDecision(StateKeys.str(data, StateKeys.TRADE_DECISION));
+        report.setRiskDebate(AnalysisResponse.riskDebateHistory(data));
+        report.setFinalDecision(StateKeys.str(data, StateKeys.FINAL_DECISION));
+        report.setRecalledMemories(StateKeys.str(data, StateKeys.RECALLED_MEMORIES));
+        report.setTotalTokens(metrics.totalTokens());
         report.setModelProvider("openai");
         report.setQuickModel("qwen3.7-plus");
         report.setDeepModel("qwen3.7-plus");
         report.setStateSnapshot(null);
     }
 
-    private void storeMemory(AgentState state) {
+    private void storeMemory(Map<String, Object> data) {
         try {
-            String direction = extractDecisionDirection(state);
-            String situation = buildSituationSnapshot(state);
+            String direction = extractDecisionDirection(data);
+            String situation = buildSituationSnapshot(data);
             // 构建有意义的决策摘要：投资决策核心逻辑 + 风控裁定
-            String decisionSummary = buildDecisionSummary(state);
+            String decisionSummary = buildDecisionSummary(data);
             memoryService.storeSituationMemory(
-                    state.getStockCode(), state.getStockName(),
+                    StateKeys.str(data, StateKeys.STOCK_CODE), StateKeys.str(data, StateKeys.STOCK_NAME),
                     situation, direction, decisionSummary);
         } catch (Exception e) {
-            log.warn("Failed to store memory for {}", state.getStockCode(), e);
+            log.warn("Failed to store memory for {}", StateKeys.str(data, StateKeys.STOCK_CODE), e);
         }
     }
 
-    private String buildDecisionSummary(AgentState state) {
+    private String buildDecisionSummary(Map<String, Object> data) {
         StringBuilder sb = new StringBuilder();
         // 从辩论裁定中提取研究方向结论
-        if (state.getResearchDecision() != null) {
-            String rd = state.getResearchDecision();
+        String rd = StateKeys.str(data, StateKeys.RESEARCH_DECISION);
+        if (rd != null) {
             int idx = rd.indexOf("### 研究方向结论");
             if (idx < 0) idx = rd.indexOf("## 研究方向结论");
             if (idx >= 0) {
@@ -231,8 +247,8 @@ public class AnalysisService {
             }
         }
         // 从CIO最终决策中提取交易计划
-        if (state.getFinalDecision() != null) {
-            String fd = state.getFinalDecision();
+        String fd = StateKeys.str(data, StateKeys.FINAL_DECISION);
+        if (fd != null) {
             int idx = fd.indexOf("### 最终交易决策");
             if (idx < 0) idx = fd.indexOf("## 最终交易决策");
             if (idx >= 0) {
@@ -268,23 +284,23 @@ public class AnalysisService {
 
         // 2. 多级别K线上下文 (日线+周线+月线)
         String multiTimeframe = marketDataService.buildMultiTimeframeContext(code, days);
-        state.putContext("kline_context", multiTimeframe);
+        state.putContext(StateKeys.KLINE_CONTEXT, multiTimeframe);
 
         // 3. 多级别技术指标 (日线+周线+月线)
         String indicators = marketDataService.buildMultiTimeframeIndicators(code, days);
-        state.putContext("technical_indicators", indicators);
+        state.putContext(StateKeys.TECHNICAL_INDICATORS, indicators);
 
         // 4. 量价关系数据
         String volumePrice = marketDataService.buildVolumePriceContext(code, days);
         if (volumePrice != null) {
-            state.putContext("volume_price_context", volumePrice);
+            state.putContext(StateKeys.VOLUME_PRICE_CONTEXT, volumePrice);
         }
 
         // 5. 新闻数据 (个股+行业近一周)
         try {
             String newsContext = newsProvider.buildNewsContext(code, stockInfo.getName());
             if (newsContext != null) {
-                state.putContext("news_context", newsContext);
+                state.putContext(StateKeys.NEWS_CONTEXT, newsContext);
                 log.info("News context loaded for {}: {} chars", code, newsContext.length());
             }
         } catch (Exception e) {
@@ -298,7 +314,7 @@ public class AnalysisService {
             if (fd != null) {
                 String fundamentalContext = fundamentalProvider.buildFundamentalContext(fd);
                 if (fundamentalContext != null) {
-                    state.putContext("fundamental_data", fundamentalContext);
+                    state.putContext(StateKeys.FUNDAMENTAL_DATA, fundamentalContext);
                     log.info("Fundamental data loaded for {}", code);
                 }
                 if (fd.industry != null) {
@@ -306,7 +322,7 @@ public class AnalysisService {
                 }
                 String riskContext = fundamentalProvider.buildRiskContext(fd);
                 if (riskContext != null) {
-                    state.putContext("risk_data", riskContext);
+                    state.putContext(StateKeys.RISK_DATA, riskContext);
                 }
             }
         } catch (Exception e) {
@@ -317,13 +333,13 @@ public class AnalysisService {
         try {
             String sentimentContext = sentimentProvider.buildSentimentContext();
             if (sentimentContext != null) {
-                state.putContext("market_sentiment_context", sentimentContext);
+                state.putContext(StateKeys.MARKET_SENTIMENT_CONTEXT, sentimentContext);
                 log.info("Market sentiment context loaded");
             }
             // 板块数据
             String sectorContext = sentimentProvider.buildSectorContext(industry);
             if (sectorContext != null) {
-                state.putContext("sector_context", sectorContext);
+                state.putContext(StateKeys.SECTOR_CONTEXT, sectorContext);
             }
             // 大盘指数近期走势
             try {
@@ -342,7 +358,7 @@ public class AnalysisService {
                                 idxRecords.stream().mapToDouble(r -> r.low().doubleValue()).min().orElse(0)));
                     }
                 }
-                state.putContext("index_trend_context", indexSb.toString());
+                state.putContext(StateKeys.INDEX_TREND_CONTEXT, indexSb.toString());
             } catch (Exception ex) {
                 log.warn("Failed to fetch index trends: {}", ex.getMessage());
             }
@@ -354,7 +370,7 @@ public class AnalysisService {
         try {
             String macroNewsContext = clsProvider.buildMacroNewsContext();
             if (macroNewsContext != null) {
-                state.putContext("macro_news_context", macroNewsContext);
+                state.putContext(StateKeys.MACRO_NEWS_CONTEXT, macroNewsContext);
                 log.info("Macro news context loaded ({} chars)", macroNewsContext.length());
             }
         } catch (Exception e) {
@@ -366,8 +382,7 @@ public class AnalysisService {
             String recallQuery = buildRecallQuery(code, stockInfo.getName(), state);
             String memories = memoryService.recallRelevantMemories(code, recallQuery, 4);
             if (memories != null && !memories.isBlank()) {
-                state.setRecalledMemories(memories);
-                state.putContext("recalled_memories", memories);
+                state.putContext(StateKeys.RECALLED_MEMORIES, memories);
                 if (listener != null) {
                     listener.accept(GraphEvent.memoryRecall(code, memories));
                 }
@@ -379,28 +394,28 @@ public class AnalysisService {
         return state;
     }
 
-    // ===== 状态序列化/反序列化 =====
+    // ===== 状态序列化/反序列化（快照 JSON 键名不变，旧快照兼容） =====
 
-    private String serializeState(AgentState state) {
+    private String serializeState(Map<String, Object> data, RunMetrics metrics) {
         try {
             Map<String, Object> snapshot = new LinkedHashMap<>();
-            snapshot.put("stockCode", state.getStockCode());
-            snapshot.put("stockName", state.getStockName());
-            snapshot.put("marketReport", state.getMarketReport());
-            snapshot.put("newsReport", state.getNewsReport());
-            snapshot.put("socialReport", state.getSocialReport());
-            snapshot.put("fundamentalReport", state.getFundamentalReport());
-            snapshot.put("bullArguments", state.getBullArguments());
-            snapshot.put("bearArguments", state.getBearArguments());
-            snapshot.put("researchDecision", state.getResearchDecision());
-            snapshot.put("tradeDecision", state.getTradeDecision());
-            snapshot.put("riskAggressiveArgs", state.getRiskAggressiveArgs());
-            snapshot.put("riskConservativeArgs", state.getRiskConservativeArgs());
-            snapshot.put("riskNeutralArgs", state.getRiskNeutralArgs());
-            snapshot.put("finalDecision", state.getFinalDecision());
-            snapshot.put("recalledMemories", state.getRecalledMemories());
-            snapshot.put("enabledAgents", state.getEnabledAgents());
-            snapshot.put("totalTokens", state.getTotalTokens());
+            snapshot.put("stockCode", StateKeys.str(data, StateKeys.STOCK_CODE));
+            snapshot.put("stockName", StateKeys.str(data, StateKeys.STOCK_NAME));
+            snapshot.put("marketReport", StateKeys.str(data, StateKeys.MARKET_REPORT));
+            snapshot.put("newsReport", StateKeys.str(data, StateKeys.NEWS_REPORT));
+            snapshot.put("socialReport", StateKeys.str(data, StateKeys.SOCIAL_REPORT));
+            snapshot.put("fundamentalReport", StateKeys.str(data, StateKeys.FUNDAMENTAL_REPORT));
+            snapshot.put("bullArguments", strList(data, StateKeys.BULL_ARGUMENTS));
+            snapshot.put("bearArguments", strList(data, StateKeys.BEAR_ARGUMENTS));
+            snapshot.put("researchDecision", StateKeys.str(data, StateKeys.RESEARCH_DECISION));
+            snapshot.put("tradeDecision", StateKeys.str(data, StateKeys.TRADE_DECISION));
+            snapshot.put("riskAggressiveArgs", strList(data, StateKeys.RISK_AGGRESSIVE_ARGS));
+            snapshot.put("riskConservativeArgs", strList(data, StateKeys.RISK_CONSERVATIVE_ARGS));
+            snapshot.put("riskNeutralArgs", strList(data, StateKeys.RISK_NEUTRAL_ARGS));
+            snapshot.put("finalDecision", StateKeys.str(data, StateKeys.FINAL_DECISION));
+            snapshot.put("recalledMemories", StateKeys.str(data, StateKeys.RECALLED_MEMORIES));
+            snapshot.put("enabledAgents", data.get(StateKeys.ENABLED_AGENTS));
+            snapshot.put("totalTokens", metrics.totalTokens());
             return objectMapper.writeValueAsString(snapshot);
         } catch (Exception e) {
             log.warn("Failed to serialize state", e);
@@ -417,36 +432,36 @@ public class AnalysisService {
             try {
                 Map<String, Object> snapshot = objectMapper.readValue(report.getStateSnapshot(), Map.class);
                 state.setStockName((String) snapshot.getOrDefault("stockName", report.getStockName()));
-                state.setMarketReport((String) snapshot.get("marketReport"));
-                state.setNewsReport((String) snapshot.get("newsReport"));
-                state.setSocialReport((String) snapshot.get("socialReport"));
-                state.setFundamentalReport((String) snapshot.get("fundamentalReport"));
-                state.setResearchDecision((String) snapshot.get("researchDecision"));
-                state.setTradeDecision((String) snapshot.get("tradeDecision"));
-                state.setFinalDecision((String) snapshot.get("finalDecision"));
-                state.setRecalledMemories((String) snapshot.get("recalledMemories"));
+                putContext(state, snapshot, "marketReport", StateKeys.MARKET_REPORT);
+                putContext(state, snapshot, "newsReport", StateKeys.NEWS_REPORT);
+                putContext(state, snapshot, "socialReport", StateKeys.SOCIAL_REPORT);
+                putContext(state, snapshot, "fundamentalReport", StateKeys.FUNDAMENTAL_REPORT);
+                putContext(state, snapshot, "researchDecision", StateKeys.RESEARCH_DECISION);
+                putContext(state, snapshot, "tradeDecision", StateKeys.TRADE_DECISION);
+                putContext(state, snapshot, "finalDecision", StateKeys.FINAL_DECISION);
+                putContext(state, snapshot, "recalledMemories", StateKeys.RECALLED_MEMORIES);
                 // 旧快照无此 key → null → 全量建图，向后兼容
-                if (snapshot.get("enabledAgents") instanceof java.util.List<?> keys) {
+                if (snapshot.get("enabledAgents") instanceof List<?> keys) {
                     state.setEnabledAgents(keys.stream().map(String::valueOf).toList());
                 }
 
-                if (snapshot.get("bullArguments") instanceof java.util.List<?> bulls) {
-                    bulls.forEach(b -> state.getBullArguments().add((String) b));
+                if (snapshot.get("bullArguments") instanceof List<?> bulls) {
+                    state.putContext(StateKeys.BULL_ARGUMENTS, bulls.stream().map(String::valueOf).toList());
                 }
-                if (snapshot.get("bearArguments") instanceof java.util.List<?> bears) {
-                    bears.forEach(b -> state.getBearArguments().add((String) b));
+                if (snapshot.get("bearArguments") instanceof List<?> bears) {
+                    state.putContext(StateKeys.BEAR_ARGUMENTS, bears.stream().map(String::valueOf).toList());
                 }
-                if (snapshot.get("riskAggressiveArgs") instanceof java.util.List<?> args) {
-                    args.forEach(a -> state.getRiskAggressiveArgs().add((String) a));
+                if (snapshot.get("riskAggressiveArgs") instanceof List<?> args) {
+                    state.putContext(StateKeys.RISK_AGGRESSIVE_ARGS, args.stream().map(String::valueOf).toList());
                 }
-                if (snapshot.get("riskConservativeArgs") instanceof java.util.List<?> args) {
-                    args.forEach(a -> state.getRiskConservativeArgs().add((String) a));
+                if (snapshot.get("riskConservativeArgs") instanceof List<?> args) {
+                    state.putContext(StateKeys.RISK_CONSERVATIVE_ARGS, args.stream().map(String::valueOf).toList());
                 }
-                if (snapshot.get("riskNeutralArgs") instanceof java.util.List<?> args) {
-                    args.forEach(a -> state.getRiskNeutralArgs().add((String) a));
+                if (snapshot.get("riskNeutralArgs") instanceof List<?> args) {
+                    state.putContext(StateKeys.RISK_NEUTRAL_ARGS, args.stream().map(String::valueOf).toList());
                 }
                 if (snapshot.get("totalTokens") instanceof Number tokens) {
-                    state.addTokens(tokens.intValue());
+                    state.setTokenSeed(tokens.intValue());
                 }
 
                 log.info("State restored from snapshot for {}", report.getStockCode());
@@ -460,17 +475,17 @@ public class AnalysisService {
         String secid = EastmoneyDataProvider.toSecid(code);
 
         String multiTimeframe = marketDataService.buildMultiTimeframeContext(code, 120);
-        state.putContext("kline_context", multiTimeframe);
+        state.putContext(StateKeys.KLINE_CONTEXT, multiTimeframe);
 
         String indicators = marketDataService.buildIndicatorSummary(code, 120);
-        state.putContext("technical_indicators", indicators);
+        state.putContext(StateKeys.TECHNICAL_INDICATORS, indicators);
 
         String volumePrice = marketDataService.buildVolumePriceContext(code, 120);
-        if (volumePrice != null) state.putContext("volume_price_context", volumePrice);
+        if (volumePrice != null) state.putContext(StateKeys.VOLUME_PRICE_CONTEXT, volumePrice);
 
         try {
             String newsContext = newsProvider.buildNewsContext(code, report.getStockName());
-            if (newsContext != null) state.putContext("news_context", newsContext);
+            if (newsContext != null) state.putContext(StateKeys.NEWS_CONTEXT, newsContext);
         } catch (Exception ignored) {}
 
         try {
@@ -478,39 +493,46 @@ public class AnalysisService {
             var fd = fundamentalProvider.fetchFundamentalData(secid);
             if (fd != null) {
                 String fundamentalContext = fundamentalProvider.buildFundamentalContext(fd);
-                if (fundamentalContext != null) state.putContext("fundamental_data", fundamentalContext);
+                if (fundamentalContext != null) state.putContext(StateKeys.FUNDAMENTAL_DATA, fundamentalContext);
                 String riskContext = fundamentalProvider.buildRiskContext(fd);
-                if (riskContext != null) state.putContext("risk_data", riskContext);
+                if (riskContext != null) state.putContext(StateKeys.RISK_DATA, riskContext);
             }
         } catch (Exception ignored) {}
 
         try {
             String sentimentContext = sentimentProvider.buildSentimentContext();
-            if (sentimentContext != null) state.putContext("market_sentiment_context", sentimentContext);
+            if (sentimentContext != null) state.putContext(StateKeys.MARKET_SENTIMENT_CONTEXT, sentimentContext);
         } catch (Exception ignored) {}
 
         try {
             String macroNewsContext = clsProvider.buildMacroNewsContext();
-            if (macroNewsContext != null) state.putContext("macro_news_context", macroNewsContext);
+            if (macroNewsContext != null) state.putContext(StateKeys.MACRO_NEWS_CONTEXT, macroNewsContext);
         } catch (Exception ignored) {}
-
-        if (state.getRecalledMemories() != null) {
-            state.putContext("recalled_memories", state.getRecalledMemories());
-        }
 
         return state;
     }
 
+    private void putContext(AgentState state, Map<String, Object> snapshot, String snapshotKey, String stateKey) {
+        Object value = snapshot.get(snapshotKey);
+        if (value != null) {
+            state.putContext(stateKey, value.toString());
+        }
+    }
+
+    private List<String> strList(Map<String, Object> data, String key) {
+        Object v = data.get(key);
+        return v instanceof List<?> list ? list.stream().map(String::valueOf).toList() : List.of();
+    }
+
     /**
-     * 断点保存的是过滤后图的阶段 id（stage_<stageOrder>），续连时必须用同一过滤条件重建图再反查索引，
-     * 否则被剔除阶段造成的序号缺口会把剩余阶段整体跳过
+     * 断点保存的是过滤后图的阶段 id（stage_<stageOrder>），续连时必须用同一过滤条件重建阶段
+     * 注册表再反查索引，否则被剔除阶段造成的序号缺口会把剩余阶段整体跳过
      */
-    private int getResumeStageIndex(String stageId, AgentState state) {
+    private int getResumeStageIndex(String stageId, List<String> enabledAgents) {
         if (stageId == null) return 0;
-        var stages = pipelineService.buildGraph(state.getEnabledAgents()).getStages();
-        for (int i = 0; i < stages.size(); i++) {
-            if (stages.get(i).getId().equals(stageId)) {
-                return i + 1;
+        for (StageSpec spec : pipelineService.loadStageSpecs(enabledAgents)) {
+            if (spec.id().equals(stageId)) {
+                return spec.index() + 1;
             }
         }
         return 0;
@@ -520,20 +542,21 @@ public class AnalysisService {
      * 构建结构化市场情境快照（用于记忆存储）
      * 包含技术指标摘要 + 市场情绪，比原来的纯文本截断更有语义价值
      */
-    private String buildSituationSnapshot(AgentState state) {
+    private String buildSituationSnapshot(Map<String, Object> data) {
         StringBuilder sb = new StringBuilder();
-        sb.append("时间: ").append(state.getAnalysisTime()).append("\n");
+        sb.append("时间: ").append(StateKeys.str(data, StateKeys.ANALYSIS_TIME)).append("\n");
 
-        String indicators = state.getContext("technical_indicators");
+        String indicators = StateKeys.str(data, StateKeys.TECHNICAL_INDICATORS);
         if (indicators != null && !indicators.isBlank()) {
             sb.append("技术面: ").append(truncate(indicators, 300)).append("\n");
         }
-        String sentiment = state.getContext("market_sentiment_context");
+        String sentiment = StateKeys.str(data, StateKeys.MARKET_SENTIMENT_CONTEXT);
         if (sentiment != null && !sentiment.isBlank()) {
             sb.append("市场情绪: ").append(truncate(sentiment, 150)).append("\n");
         }
-        if (state.getResearchDecision() != null) {
-            sb.append("研究判断: ").append(truncate(state.getResearchDecision(), 200)).append("\n");
+        String researchDecision = StateKeys.str(data, StateKeys.RESEARCH_DECISION);
+        if (researchDecision != null) {
+            sb.append("研究判断: ").append(truncate(researchDecision, 200)).append("\n");
         }
         return sb.toString();
     }
@@ -546,11 +569,11 @@ public class AnalysisService {
         StringBuilder query = new StringBuilder();
         query.append("股票").append(code).append("(").append(name).append(") ");
 
-        String indicators = state.getContext("technical_indicators");
+        String indicators = state.getContext(StateKeys.TECHNICAL_INDICATORS);
         if (indicators != null && !indicators.isBlank()) {
             query.append(truncate(indicators, 250)).append(" ");
         }
-        String sentiment = state.getContext("market_sentiment_context");
+        String sentiment = state.getContext(StateKeys.MARKET_SENTIMENT_CONTEXT);
         if (sentiment != null && !sentiment.isBlank()) {
             query.append(truncate(sentiment, 100));
         }
@@ -560,11 +583,11 @@ public class AnalysisService {
     }
 
     /**
-     * 决策方向判定：优先读结构化输出写入的 context key（2.3 TradeDecision），
+     * 决策方向判定：优先读结构化输出写入的 state 键（TradeDecision），
      * 归一化为标准方向词；fallback 保留关键词匹配（结构化解析失败降级为纯文本时不至于中断）
      */
-    private String extractDecisionDirection(AgentState state) {
-        Object structured = state.getContext("trade_decision_direction");
+    private String extractDecisionDirection(Map<String, Object> data) {
+        Object structured = data.get(StateKeys.TRADE_DECISION_DIRECTION);
         if (structured != null && !structured.toString().isBlank()) {
             String s = structured.toString();
             for (String keyword : new String[]{"买入", "卖出", "持有", "观望"}) {
@@ -572,7 +595,7 @@ public class AnalysisService {
             }
             return s;
         }
-        return extractDecisionDirectionFromText(state.getFinalDecision());
+        return extractDecisionDirectionFromText(StateKeys.str(data, StateKeys.FINAL_DECISION));
     }
 
     /**

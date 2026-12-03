@@ -1,7 +1,10 @@
 package com.tradingagents.core.graph;
 
+import com.alibaba.cloud.ai.graph.state.strategy.AppendStrategy;
+import com.alibaba.cloud.ai.graph.state.strategy.ReplaceStrategy;
 import com.tradingagents.api.entity.PipelineNode;
 import com.tradingagents.api.repository.PipelineNodeRepository;
+import com.tradingagents.config.AgentModelConfigService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -11,7 +14,10 @@ import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -21,9 +27,11 @@ class PipelineServiceTest {
     private PipelineNodeRepository nodeRepository;
     @Mock
     private ReactAgentNodeFactory agentFactory;
+    @Mock
+    private AgentModelConfigService modelConfigService;
 
     private PipelineService newService() {
-        return new PipelineService(nodeRepository, agentFactory);
+        return new PipelineService(nodeRepository, agentFactory, modelConfigService);
     }
 
     private PipelineNode node(String nodeKey, String displayName, String contextType,
@@ -46,36 +54,42 @@ class PipelineServiceTest {
                 node("market_analyst", "市场分析师", "ANALYST_MARKET", 1, 0, "AUTO", 2),
                 node("news_analyst", "消息面分析师", "ANALYST_NEWS", 1, 1, "AUTO", 2),
                 node("social_analyst", "社情分析师", "ANALYST_SOCIAL", 1, 2, "AUTO", 2),
-                node("bull_debater", "多方辩手", "DECISION", 2, 0, "DEBATE", 2),
-                node("bear_debater", "空方辩手", "DECISION", 2, 1, "DEBATE", 2),
+                node("bull_debater", "多方辩手", "DEBATE", 2, 0, "DEBATE", 2),
+                node("bear_debater", "空方辩手", "DEBATE", 2, 1, "DEBATE", 2),
                 node("investment_decision", "投资决策", "DECISION", 3, 0, "AUTO", 2),
                 node("risk_aggressive", "激进风控", "RISK", 4, 0, "DEBATE", 3),
                 node("risk_conservative", "保守风控", "RISK", 4, 1, "DEBATE", 3)
         );
     }
 
+    private void stubModelConfig() {
+        lenient().when(modelConfigService.getConfig(anyString()))
+                .thenReturn(new AgentModelConfigService.AgentModelConfig("any", "any", "1", "qwen"));
+    }
+
     @Test
     void noFilterBuildsAllStages() {
         when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
 
-        AgentGraph graph = newService().buildGraph();
+        List<StageSpec> specs = newService().loadStageSpecs(null);
 
-        assertThat(graph.getStages()).hasSize(4);
-        assertThat(graph.getStages()).extracting(GraphNode::getId)
+        assertThat(specs).hasSize(4);
+        assertThat(specs).extracting(StageSpec::id)
                 .containsExactly("stage_1", "stage_2", "stage_3", "stage_4");
-        assertThat(graph.getStages().get(0).getMode()).isEqualTo(GraphNode.ExecutionMode.PARALLEL);
-        assertThat(graph.getStages().get(0).getNodes()).hasSize(3);
-        assertThat(graph.getStages().get(1).getMode()).isEqualTo(GraphNode.ExecutionMode.DEBATE);
-        assertThat(graph.getStages().get(1).getMaxRounds()).isEqualTo(2);
+        assertThat(specs.get(0).mode()).isEqualTo(StageSpec.Mode.PARALLEL);
+        assertThat(specs.get(0).nodeIds()).hasSize(3);
+        assertThat(specs.get(1).mode()).isEqualTo(StageSpec.Mode.DEBATE);
+        assertThat(specs.get(1).maxRounds()).isEqualTo(2);
+        assertThat(specs.get(2).mode()).isEqualTo(StageSpec.Mode.SINGLE);
+        assertThat(specs.get(3).mode()).isEqualTo(StageSpec.Mode.DEBATE);
+        assertThat(specs.get(3).maxRounds()).isEqualTo(3);
     }
 
     @Test
     void emptyFilterMeansAllEnabled() {
         when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
 
-        AgentGraph graph = newService().buildGraph(List.of());
-
-        assertThat(graph.getStages()).hasSize(4);
+        assertThat(newService().loadStageSpecs(List.of())).hasSize(4);
     }
 
     @Test
@@ -83,33 +97,68 @@ class PipelineServiceTest {
         when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
 
         // 只要市场分析师 + 投资决策：stage_2 / stage_4 整阶段被剔除
-        AgentGraph graph = newService().buildGraph(Set.of("market_analyst", "investment_decision"));
+        List<StageSpec> specs = newService().loadStageSpecs(Set.of("market_analyst", "investment_decision"));
 
-        assertThat(graph.getStages()).extracting(GraphNode::getId)
+        assertThat(specs).extracting(StageSpec::id)
                 .containsExactly("stage_1", "stage_3");
-        assertThat(graph.getStages().get(0).getNodes())
-                .extracting(n -> n.getId())
-                .containsExactly("market_analyst");
+        assertThat(specs.get(0).mode()).isEqualTo(StageSpec.Mode.SINGLE);
+        assertThat(specs.get(0).nodeIds()).containsExactly("market_analyst");
     }
 
     @Test
     void debateStageDegradesToSingleWhenOneDebaterLeft() {
         when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
 
-        AgentGraph graph = newService().buildGraph(Set.of("bull_debater", "investment_decision"));
+        List<StageSpec> specs = newService().loadStageSpecs(Set.of("bull_debater", "investment_decision"));
 
-        assertThat(graph.getStages()).extracting(GraphNode::getId)
+        assertThat(specs).extracting(StageSpec::id)
                 .containsExactly("stage_2", "stage_3");
-        assertThat(graph.getStages().get(0).getMode()).isEqualTo(GraphNode.ExecutionMode.SINGLE);
-        assertThat(graph.getStages().get(0).getNodes()).hasSize(1);
+        assertThat(specs.get(0).mode()).isEqualTo(StageSpec.Mode.SINGLE);
+        assertThat(specs.get(0).nodeIds()).hasSize(1);
     }
 
     @Test
     void filterMatchingNothingThrows() {
         when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
 
-        assertThatThrownBy(() -> newService().buildGraph(Set.of("nonexistent_agent")))
+        assertThatThrownBy(() -> newService().loadStageSpecs(Set.of("nonexistent_agent")))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("所选 Agent");
+    }
+
+    @Test
+    void assembledGraphCompilesWithForkJoinDebateAndEntryRouter() {
+        stubModelConfig();
+        when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
+
+        // 全形态装配：并行分析师（单模型串行）+ 辩论条件边 + resume 入口路由——结构必须可编译
+        SaaPipelineGraph pipeline = newService().buildGraph(null,
+                new GraphRunContext(null, new RunMetrics(), null));
+
+        assertThat(pipeline.stages()).hasSize(4);
+        assertThat(pipeline.stateGraph()).isNotNull();
+        org.assertj.core.api.Assertions.assertThatCode(() -> pipeline.stateGraph().compile())
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void assembledGraphCompilesWithMultiModelParallelFork() {
+        stubModelConfig();
+        when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
+        // market_analyst 用不同模型 → stage_1 触发 fork/join（异模型组间并行）
+        when(modelConfigService.getConfig("market_analyst"))
+                .thenReturn(new AgentModelConfigService.AgentModelConfig("market_analyst", "市场分析师", "2", "deepseek"));
+
+        SaaPipelineGraph pipeline = newService().buildGraph(null,
+                new GraphRunContext(null, new RunMetrics(), null));
+
+        assertThatCode(() -> pipeline.stateGraph().compile()).doesNotThrowAnyException();
+    }
+
+    @Test
+    void debateHistoryKeyUsesAppendStrategyInSchema() {
+        // 声明式状态 schema：debate_history 必须 APPEND（辩手论点累积语义），其余 REPLACE
+        assertThat(StateKeys.schema().get(StateKeys.DEBATE_HISTORY)).isInstanceOf(AppendStrategy.class);
+        assertThat(StateKeys.schema().get(StateKeys.MARKET_REPORT)).isInstanceOf(ReplaceStrategy.class);
     }
 }
