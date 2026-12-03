@@ -28,3 +28,6 @@ src/main/resources/application.yml
 
 # Local docs
 docs/
+
+# Workspace instructions（本地说明，不入库）
+AGENTS.md
