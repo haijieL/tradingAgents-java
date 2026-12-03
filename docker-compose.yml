@@ -1,0 +1,21 @@
+services:
+  timescaledb:
+    image: timescale/timescaledb-ha:pg16
+    container_name: ta-timescaledb
+    environment:
+      POSTGRES_DB: trading_agents
+      POSTGRES_USER: ta_user
+      POSTGRES_PASSWORD: ta_pass_2024
+    ports:
+      - "5432:5432"
+    volumes:
+      - ta_pgdata:/home/postgres/pgdata/data
+      - ./src/main/resources/db:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ta_user -d trading_agents"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  ta_pgdata:

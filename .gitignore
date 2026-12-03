@@ -1,0 +1,30 @@
+# Java
+target/
+*.class
+*.jar
+*.war
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Maven
+!.mvn/wrapper/maven-wrapper.jar
+
+# Frontend（前后端分离：前端仅存在于 frontend/，构建产物不进后端）
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+src/main/resources/static/
+
+# Env
+.env
+.qwen
+*.log
+logs/
+src/main/resources/application.yml
+
+# Local docs
+docs/
