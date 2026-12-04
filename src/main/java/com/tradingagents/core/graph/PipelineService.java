@@ -30,8 +30,10 @@ import java.util.stream.Collectors;
  *   DEBATE:   条件边轮转（debate_round ≤ maxRounds 回首位辩手）
  * stage__exit: PHASE_COMPLETE 事件 + 业务断点回调（analysis_report.stage + state_snapshot）
  * </pre>
- * 节点动作内保持 SSE 事件契约（nodeStart/nodeComplete/nodeError 及辩论「(第N轮)」标签）、
- * 耗时/token 统计、失败转 nodeError 不中断图——前端零改动。
+ * 节点/阶段级 SSE 事件由包装动作直发（2.1.0.1 边级 fork 的分支 RunEvent 投递不可靠，
+ * 节点级事件不能走 RunEvent 映射，见 RunEventSseBridge）；图级事件（graphStart/graphComplete/
+ * GRAPH_ERROR）由 SaaGraphRunner 经 RunEventSseBridge 从框架 RunEvent 映射。
+ * 包装动作保持事件契约（辩论「(第N轮)」标签）、计时/token 统计、失败转 nodeError 不中断图——前端零改动。
  */
 @Service
 public class PipelineService {
@@ -236,6 +238,10 @@ public class PipelineService {
         }
 
         log.info("Agents use {} different models, executing groups in parallel", modelGroups.size());
+        // 编译期会把多目标边的源节点替换成合成 ParallelNode（覆盖其 action），
+        // fork 必须挂在专用过路节点上，入口屏障（phaseStart）才能保留自身动作
+        String forkNode = spec.id() + "__fork";
+        graph.addNode(forkNode, AsyncNodeAction.node_async((NodeAction) state -> Map.of()));
         List<String> heads = new ArrayList<>();
         List<String> tails = new ArrayList<>();
         for (List<String> group : modelGroups.values()) {
@@ -243,9 +249,10 @@ public class PipelineService {
             tails.add(group.get(group.size() - 1));
             chain(graph, group);
         }
-        graph.addEdge(spec.entryNode(), heads);
+        graph.addEdge(spec.entryNode(), forkNode);
+        graph.addEdge(forkNode, heads);
         graph.addEdge(tails, spec.exitNode());
-        graph.addParallelJoin(spec.entryNode(), spec.exitNode());
+        graph.addParallelJoin(forkNode, spec.exitNode());
     }
 
     private EdgeAction entryRouter(List<StageSpec> specs) {
