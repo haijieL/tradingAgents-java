@@ -19,7 +19,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * 流水线服务 - 从 pipeline_node 表动态构建<b>单个 SAA StateGraph</b>（Phase A SAA 化）。
+ * 流水线服务 - 从 pipeline_node 表动态构建<b>单个 SAA StateGraph</b>。
  *
  * 每次分析调用时重新读取（支持热更新）。装配形态：
  * <pre>
@@ -280,7 +280,7 @@ public class PipelineService {
                 DynamicPipelineAgent.ExecutionResult result = agent.invoke(state);
                 long duration = System.currentTimeMillis() - start;
                 run.metrics().recordTiming(agent.getId(), duration);
-                // token 近似计数与原实现一致：output 长度 / 2
+                // token 近似计数：output 长度 / 2
                 run.metrics().addTokens(result.output() != null ? result.output().length() / 2 : 0);
                 log.info("PipelineAgent [{}] completed in {}ms", agent.getId(), duration);
                 run.emit(GraphEvent.nodeComplete(agent.getId(), label, result.output()));

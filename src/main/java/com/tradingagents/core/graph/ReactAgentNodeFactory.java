@@ -17,9 +17,8 @@ import org.springframework.stereotype.Component;
  * ReactAgent 是轻对象，每次执行时按最新配置构建——DB 热切换语义不变。
  *
  * 文本节点挂 {@link ModelFallbackInterceptor}（同模型自兜底）翻转 propagateModelErrors
- * （AgentLlmNode 已核实判定），模型异常真实抛出而非 "Exception: ..." 伪成功文本——
- * 伪成功前缀检测随之退役。框架要求 fallback 模型非空，故以主模型自兜底：
- * 持久故障下会多一次同模型重试后再真实抛出。
+ * （AgentLlmNode 已核实判定），模型异常真实抛出而非 "Exception: ..." 伪成功文本。
+ * 框架要求 fallback 模型非空，故以主模型自兜底：持久故障下会多一次同模型重试后再真实抛出。
  */
 @Component
 public class ReactAgentNodeFactory {

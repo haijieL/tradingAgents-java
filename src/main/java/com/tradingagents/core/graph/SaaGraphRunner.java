@@ -9,9 +9,9 @@ import org.slf4j.LoggerFactory;
 import java.util.Map;
 
 /**
- * 单图执行器（Phase A SAA 化）：compile + invoke 一次完成整条分析链，
- * 取代原 GraphExecutor + SaaStageRunner（阶段循环 / 分段执行全部上移 SAA 框架）。
- * 仅保留 graph 级事件（GRAPH_START/GRAPH_COMPLETE/GRAPH_ERROR）与失败包装。
+ * 单图执行器：compile + invoke 一次完成整条分析链
+ * （阶段循环 / 分段执行由 SAA 框架承担）。
+ * 仅发 graph 级事件（GRAPH_START/GRAPH_COMPLETE/GRAPH_ERROR）与失败包装。
  */
 public class SaaGraphRunner {
 

@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * B1 prompt 模板化：DB 模板（pipeline_node.user_prompt_template）→ 用户提示词。
+ * Prompt 模板化：DB 模板（pipeline_node.user_prompt_template）→ 用户提示词。
  * 渲染器用 SAA 的 {@link SaaStTemplateRenderer} 换 {{ }} 定界符——默认 {} 会撞
  * prompt 里的 JSON 示例与中文花括号；THROW 模式下模板引用变量表之外的键即抛错。
  *
@@ -39,16 +39,16 @@ public final class PromptTemplates {
     private PromptTemplates() {
     }
 
-    /** 模板空缺 fail-fast：B1 起用户提示词只来自 DB 模板（buildUserPrompt 已退役） */
+    /** 模板空缺 fail-fast：用户提示词只来自 DB 模板 */
     public static String render(String nodeKey, String template, Map<String, Object> data) {
         if (template == null || template.isBlank()) {
             throw new IllegalStateException(
                     "pipeline_node.user_prompt_template 未配置（nodeKey=" + nodeKey
-                            + "），用户提示词自 B1 起由 DB 模板渲染，请为该节点补齐模板");
+                            + "），用户提示词由 DB 模板渲染，请为该节点补齐模板");
         }
         String rendered = RENDERER.apply(template, variables(data));
-        // ST4 AutoIndentWriter 用系统行分隔符（Windows=\r\n）输出所有换行——还原为 \n
-        // 与 legacy 字节对齐（值内 CRLF 一并被归一，纯提示词文本无行为影响）
+        // ST4 AutoIndentWriter 用系统行分隔符（Windows=\r\n）输出所有换行——归一为 \n
+        // （值内 CRLF 一并被归一，纯提示词文本无行为影响）
         return rendered.replace("\r\n", "\n");
     }
 
@@ -60,8 +60,7 @@ public final class PromptTemplates {
             }
         }
         vars.put("debate_history_text", debateHistoryText(data));
-        // 原 buildUserPrompt 的 orEmpty 语义：裁定键缺失时渲染「（无）」（ST4 的 null= 选项
-        // 被校验器误判不可用，见契约测试）
+        // 裁定键缺失时渲染「（无）」（ST4 的 null= 选项被校验器误判不可用，见契约测试）
         vars.put("research_decision_or_empty", orEmpty(data, StateKeys.RESEARCH_DECISION));
         vars.put("trade_decision_or_empty", orEmpty(data, StateKeys.TRADE_DECISION));
         // 条件分节的前导换行统一用 {{nl}} 变量：ST4 对「if 块体的首个换行元素」在特定
@@ -78,7 +77,7 @@ public final class PromptTemplates {
         return v != null ? v.toString() : "（无）";
     }
 
-    /** 原 DynamicPipelineAgent.debateHistory：List → "\n\n---\n\n" 分隔文本，空/缺省为 null */
+    /** List → "\n\n---\n\n" 分隔文本，空/缺省为 null */
     @SuppressWarnings("unchecked")
     private static String debateHistoryText(Map<String, Object> data) {
         Object history = data.get(StateKeys.DEBATE_HISTORY);

@@ -36,7 +36,7 @@ public class PipelineNode {
     @Column(columnDefinition = "TEXT")
     private String systemPrompt;
 
-    /** 用户提示词模板 (B1)：{{state_key}} 占位符，SaaStTemplateRenderer {{ }} 定界符渲染，空=节点无法执行 */
+    /** 用户提示词模板：{{state_key}} 占位符，SaaStTemplateRenderer {{ }} 定界符渲染，空=节点无法执行 */
     @Column(name = "user_prompt_template", columnDefinition = "TEXT")
     private String userPromptTemplate;
 

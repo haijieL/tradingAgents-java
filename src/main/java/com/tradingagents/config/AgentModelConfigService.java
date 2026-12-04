@@ -202,7 +202,7 @@ public class AgentModelConfigService {
 
     /**
      * 解析提供商完整信息 (含baseUrl, apiKey等)
-     * 解析失败抛异常（不再静默回退本地地址）
+     * 解析失败抛异常，不静默回退本地地址
      */
     public ResolvedProvider resolveProviderFull(String agentId) {
         AgentConfig cfg = configs.get(agentId);

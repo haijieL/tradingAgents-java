@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 分析输入载体（Phase A SAA 化后瘦身）：仅承载本次请求的输入（股票、上下文数据、
+ * 分析输入载体：仅承载本次请求的输入（股票、上下文数据、
  * 启用列表）。节点间消息传递已由 SAA OverAllState 键承担（见
  * {@link com.tradingagents.core.graph.StateKeys}），执行度量在 RunMetrics，
  * 运行终态为 state.data()。

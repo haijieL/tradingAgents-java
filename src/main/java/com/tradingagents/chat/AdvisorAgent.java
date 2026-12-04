@@ -54,7 +54,7 @@ public class AdvisorAgent {
     private final ModelClientResolver modelClientResolver;
     private final ToolCallback[] toolCallbacks;
 
-    /** 进程内会话记忆，按 threadId=chat-{sessionId} 维护（D4：MemorySaver 起步，JDBC 二期） */
+    /** 进程内会话记忆，按 threadId=chat-{sessionId} 维护 */
     private final MemorySaver saver = MemorySaver.builder().build();
 
     public AdvisorAgent(ModelClientResolver modelClientResolver,
