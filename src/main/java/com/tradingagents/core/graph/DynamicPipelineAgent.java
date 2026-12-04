@@ -9,9 +9,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 动态流水线节点内核（Phase A + B1）：从 pipeline_node 表读取配置，用户提示词由
+ * 动态流水线节点内核：从 pipeline_node 表读取配置，用户提示词由
  * DB 模板 {@code user_prompt_template} 渲染（{{ }} 定界符，见 {@link PromptTemplates}，
- * buildUserPrompt 路由已退役）；ReactAgent 输出按 outputKey 路由表写 OverAllState 键
+ * ReactAgent 输出按 outputKey 路由表写 OverAllState 键
  * （见 {@link StateKeys}）。
  *
  * 生命周期由编排层（PipelineService 的节点包装动作）驱动：SSE 事件、计时/token

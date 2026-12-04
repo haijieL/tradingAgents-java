@@ -156,7 +156,7 @@ public class PipelineService {
             graph.addNode(spec.exitNode(), exitAction(spec, run));
         }
 
-        // 入口路由：resume_stage → 阶段入口（替代原阶段循环的 startFromStage 跳过）
+        // 入口路由
         Map<String, String> entryMappings = new LinkedHashMap<>();
         for (StageSpec spec : specs) {
             entryMappings.put(String.valueOf(spec.index()), spec.entryNode());

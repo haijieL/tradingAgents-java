@@ -6,7 +6,6 @@ import java.util.Map;
 
 /**
  * 单图 OverAllState 的键 schema：全部状态键常量 + 声明式 KeyStrategy。
- * 取代原 AgentState 手写 volatile 字段与 handleOutput 路由（Phase A SAA 化）。
  *
  * 键命名沿用原 contextData 既有键名（kline_context 等），节点输出键与
  * handleOutput 路由表一一对应；serializeState/restoreState 的快照 JSON

@@ -6,7 +6,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 单次分析的执行度量（节点耗时 / token 近似计数）。
- * 原为 AgentState.nodeTimings/totalTokens 字段，按 Phase A 设计移出图状态，
  * 由 SaaGraphRunner 闭包持有、节点包装动作写入。
  */
 public class RunMetrics {
