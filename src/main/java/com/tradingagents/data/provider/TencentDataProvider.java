@@ -20,7 +20,7 @@ import java.util.List;
  * 返回行格式: [date, open, close, high, low, volume, ...] (注意顺序与东财不同)
  * secid 格式: sh000001 / sz399001 / sh600519
  *
- * 调用点: AnalysisService.prepareState (指数K线)
+ * 调用点: AnalysisService.loadMarketContexts (指数走势上下文)
  *   tencentProvider.fetchKlineDataBySecid("sh000001", 20, 101)
  *   MarketDataService.fetchKlinesWithFallback (东财K线失败/空数据时的备用源)
  */
@@ -79,6 +79,37 @@ public class TencentDataProvider {
             log.error("Tencent kline fetch failed: secid={}, err={}", secid, e.getMessage());
         }
         return records;
+    }
+
+    /**
+     * 大盘指数近期走势上下文（上证指数/创业板指/科创50 近20日日线摘要）。
+     * 底层 fetchKlineDataBySecid 内部容错（失败返回空列表），故部分指数缺失时返回
+     * 仅含标题头的文本；全部失败由调用方按空内容处理。
+     */
+    public String buildIndexTrendContext() {
+        StringBuilder sb = new StringBuilder("=== 大盘指数近期走势 ===\n\n");
+        String[][] indices = {{"sh000001", "上证指数"}, {"sz399006", "创业板指"}, {"sh000688", "科创50"}};
+        int loaded = 0;
+        for (String[] idx : indices) {
+            List<KlineRecord> records = fetchKlineDataBySecid(idx[0], 20, 101);
+            if (records.isEmpty()) {
+                continue;
+            }
+            loaded++;
+            KlineRecord last = records.get(records.size() - 1);
+            KlineRecord first = records.get(0);
+            double changePct = (last.close().doubleValue() - first.close().doubleValue())
+                    / first.close().doubleValue() * 100;
+            sb.append(idx[1]).append("(").append(idx[0]).append("): ");
+            sb.append(String.format("近%d日涨跌 %.2f%% | 最新收盘 %.2f | 最高 %.2f | 最低 %.2f\n",
+                    records.size(), changePct, last.close().doubleValue(),
+                    records.stream().mapToDouble(r -> r.high().doubleValue()).max().orElse(0),
+                    records.stream().mapToDouble(r -> r.low().doubleValue()).min().orElse(0)));
+        }
+        if (loaded == 0) {
+            log.warn("Index trend context built empty - all 3 indices failed to fetch");
+        }
+        return sb.toString();
     }
 
     /** 6位代码 → 腾讯 secid (sh600519 / sz000001) */
