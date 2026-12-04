@@ -152,7 +152,7 @@ public class PipelineService {
                 // 辩论段末位辩手：动作内递增轮次计数，驱动条件边轮转（原 debateAction 语义）
                 boolean lastDebater = spec.mode() == StageSpec.Mode.DEBATE && n == nodeIds.size() - 1;
                 graph.addNode(node.getNodeKey(),
-                        nodeAction(new DynamicPipelineAgent(node, agentFactory), spec, lastDebater, run));
+                        nodeAction(new DynamicPipelineAgent(node, agentFactory, run.metrics()), spec, lastDebater, run));
             }
             graph.addNode(spec.entryNode(), entryAction(spec, run));
             graph.addNode(spec.exitNode(), exitAction(spec, run));
@@ -287,8 +287,7 @@ public class PipelineService {
                 DynamicPipelineAgent.ExecutionResult result = agent.invoke(state);
                 long duration = System.currentTimeMillis() - start;
                 run.metrics().recordTiming(agent.getId(), duration);
-                // token 近似计数：output 长度 / 2
-                run.metrics().addTokens(result.output() != null ? result.output().length() / 2 : 0);
+                // token 真实计量由 UsageRecordingInterceptor 在模型调用层累计，此处不再估算
                 log.info("PipelineAgent [{}] completed in {}ms", agent.getId(), duration);
                 run.emit(GraphEvent.nodeComplete(agent.getId(), label, result.output()));
                 return withRoundIncrement(result.stateWrites(), spec, lastDebater, round);

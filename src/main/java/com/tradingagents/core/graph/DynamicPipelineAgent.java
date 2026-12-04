@@ -14,8 +14,9 @@ import java.util.Map;
  * ReactAgent 输出按 outputKey 路由表写 OverAllState 键
  * （见 {@link StateKeys}）。
  *
- * 生命周期由编排层（PipelineService 的节点包装动作）驱动：SSE 事件、计时/token
- * 统计、异常→nodeError 均在包装动作内；本类 invoke 失败时真实抛异常（文本节点由
+ * 生命周期由编排层（PipelineService 的节点包装动作）驱动：SSE 事件、计时、异常→nodeError
+ * 均在包装动作内；真实 token 计量由 {@link UsageRecordingInterceptor}（构建于 agentFactory）
+ * 在模型调用层累计。本类 invoke 失败时真实抛异常（文本节点由
  * ReactAgentNodeFactory 挂 ModelFallbackInterceptor 翻转伪成功语义）。
  */
 public class DynamicPipelineAgent {
@@ -25,10 +26,12 @@ public class DynamicPipelineAgent {
 
     private final PipelineNode config;
     private final ReactAgentNodeFactory agentFactory;
+    private final RunMetrics metrics;
 
-    public DynamicPipelineAgent(PipelineNode config, ReactAgentNodeFactory agentFactory) {
+    public DynamicPipelineAgent(PipelineNode config, ReactAgentNodeFactory agentFactory, RunMetrics metrics) {
         this.config = config;
         this.agentFactory = agentFactory;
+        this.metrics = metrics;
     }
 
     public String getId() { return config.getNodeKey(); }
@@ -40,9 +43,10 @@ public class DynamicPipelineAgent {
 
     public ExecutionResult invoke(OverAllState saaState) throws Exception {
         Map<String, Object> data = saaState.data();
+
         String userPrompt = PromptTemplates.render(config.getNodeKey(), config.getUserPromptTemplate(), data);
 
-        ReactAgent agent = agentFactory.create(config);
+        ReactAgent agent = agentFactory.create(config, metrics);
         Map<String, Object> writes = new LinkedHashMap<>();
         String response;
         if (ReactAgentNodeFactory.isStructuredNode(config)) {
@@ -78,7 +82,7 @@ public class DynamicPipelineAgent {
             log.warn("PipelineAgent [{}] structured output failed, falling back to plain text: {}",
                     getId(), e.getMessage());
         }
-        return agentFactory.createTextOnly(config).call(userPrompt).getText();
+        return agentFactory.createTextOnly(config, metrics).call(userPrompt).getText();
     }
 
     /** 原 handleOutput 的路由表；未知 contextType 保留原 fallback 链语义（读当前状态判定） */

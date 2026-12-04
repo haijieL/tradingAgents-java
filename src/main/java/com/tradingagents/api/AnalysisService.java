@@ -28,8 +28,10 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -201,10 +203,38 @@ public class AnalysisService {
         report.setRiskDebate(AnalysisResponse.riskDebateHistory(data));
         report.setRecalledMemories(StateKeys.str(data, StateKeys.RECALLED_MEMORIES));
         report.setTotalTokens(metrics.totalTokens());
-        report.setModelProvider("openai");
-        report.setQuickModel("qwen3.7-plus");
-        report.setDeepModel("qwen3.7-plus");
+        applyModelMetadata(report, metrics);
         report.setStateSnapshot(null);
+    }
+
+    /**
+     * 运行期真实解析的模型元数据 → 报告列（§10-2：替代硬编码 openai/qwen3.7-plus）。
+     * 决策类节点计入 deep_model，其余（分析/辩论）计入 quick_model；同类多个模型逗号并列。
+     * 度量为空（无节点成功执行）时保持列原值（null）。
+     */
+    private void applyModelMetadata(AnalysisReport report, RunMetrics metrics) {
+        Set<String> providers = new LinkedHashSet<>();
+        Set<String> quick = new LinkedHashSet<>();
+        Set<String> deep = new LinkedHashSet<>();
+        for (RunMetrics.NodeModelInfo info : metrics.nodeModels().values()) {
+            if (info.providerType() != null && !info.providerType().isBlank()) {
+                providers.add(info.providerType());
+            }
+            if (info.modelName() != null && !info.modelName().isBlank()) {
+                (info.deep() ? deep : quick).add(info.modelName());
+            }
+        }
+        report.setModelProvider(fit(String.join(",", providers), 30));
+        report.setQuickModel(fit(String.join(",", quick), 50));
+        report.setDeepModel(fit(String.join(",", deep), 50));
+    }
+
+    /** 列宽兜底（analysis_report.model_provider/quick_model/deep_model 有 30/50/50 限宽） */
+    private static String fit(String value, int max) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        return value.length() > max ? value.substring(0, max) : value;
     }
 
     /** 图终态 → 报告列的共有映射（阶段断点回调与 finalizeReport 共用同一 StateKeys→列 对照） */
