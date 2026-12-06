@@ -2,6 +2,7 @@ package com.tradingagents.chat;
 
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
+import com.alibaba.cloud.ai.graph.agent.interceptor.modelfallback.ModelFallbackInterceptor;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
 import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
 import com.tradingagents.chat.tool.KlineQueryTool;
@@ -11,11 +12,12 @@ import com.tradingagents.chat.tool.PositionQueryTool;
 import com.tradingagents.model.ModelClientResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 
 /**
  * 投研顾问 Agent - 独立对话式 AI 顾问（ReactAgent 内核）
@@ -67,12 +69,14 @@ public class AdvisorAgent {
     }
 
     /**
-     * 处理一轮对话：按最新模型配置重建 ReactAgent，以 threadId=chat-{sessionId} 维持会话上下文
+     * 处理一轮对话：按最新模型配置重建 ReactAgent，以 threadId=chat-{sessionId} 维持会话上下文。
+     * 走 Agent 基类流式门面 token 级产出：AssistantMessage 增量块 + 工具轮边界的 ToolResponseMessage（text=null），
+     * 调用方据此下发 delta 事件并只持久化最终答案轮。
      * @param sessionId 会话 id（决定运行时记忆线程）
      * @param userMessage 当前用户输入
-     * @return LLM 响应文本
+     * @return 消息增量流
      */
-    public String chat(Long sessionId, String userMessage) throws GraphRunnerException {
+    public Flux<Message> streamChat(Long sessionId, String userMessage) throws GraphRunnerException {
         ChatModel chatModel = modelClientResolver.resolveChatModel("advisor");
 
         ReactAgent agent = ReactAgent.builder()
@@ -82,16 +86,15 @@ public class AdvisorAgent {
                 .tools(toolCallbacks)
                 .toolCallLimits(MAX_CALLS_PER_TOOL, MAX_TOTAL_TOOL_CALLS)
                 .saver(saver)
+                // 流式路径同样有伪成功坑：无拦截器时请求构建异常变 "Exception: ..." 文本下发。
+                // 同模型自兜底，首块发出前的错误自动重试，其后如实传播为真实异常
+                .interceptors(ModelFallbackInterceptor.builder().addFallbackModel(chatModel).build())
                 .build();
 
-        AssistantMessage resp = agent.call(userMessage,
+        log.info("Advisor streaming for: {}",
+                userMessage.substring(0, Math.min(50, userMessage.length())));
+
+        return agent.streamMessages(userMessage,
                 RunnableConfig.builder().threadId("chat-" + sessionId).build());
-        String response = resp.getText();
-
-        log.info("Advisor responded to: {} ({} chars)",
-                userMessage.substring(0, Math.min(50, userMessage.length())),
-                response != null ? response.length() : 0);
-
-        return response;
     }
 }
