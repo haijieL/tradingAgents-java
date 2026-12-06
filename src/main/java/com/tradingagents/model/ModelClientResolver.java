@@ -36,11 +36,15 @@ public class ModelClientResolver {
 
     private final AgentModelConfigService configService;
 
+    /** 由 spring-boot-starter-opentelemetry 装配（Observation→OTel span→OTLP/Langfuse） */
+    private final ObservationRegistry observationRegistry;
+
     /** 缓存动态创建的OpenAI兼容ChatModel (按providerId:modelName) */
     private final Map<String, ChatModel> dynamicModels = new ConcurrentHashMap<>();
 
-    public ModelClientResolver(AgentModelConfigService configService) {
+    public ModelClientResolver(AgentModelConfigService configService, ObservationRegistry observationRegistry) {
         this.configService = configService;
+        this.observationRegistry = observationRegistry;
     }
 
     /**
@@ -94,6 +98,7 @@ public class ModelClientResolver {
                     .openAiClient(syncClient)
                     .openAiClientAsync(asyncClient)
                     .options(options.build())
+                    .observationRegistry(observationRegistry)
                     .build();
         } catch (Exception e) {
             log.error("Failed to create OpenAI model for provider '{}'", rp.providerId(), e);
@@ -105,14 +110,14 @@ public class ModelClientResolver {
         return OpenAiSetup.setupSyncClient(
                 rp.baseUrl(), rp.apiKey(), null, null, null, null,
                 false, false, modelName, LLM_TIMEOUT, 0, null, null,
-                ObservationRegistry.NOOP, null, List.of());
+                observationRegistry, null, List.of());
     }
 
     private OpenAIClientAsync createAsyncClient(ResolvedProvider rp, String modelName) {
         return OpenAiSetup.setupAsyncClient(
                 rp.baseUrl(), rp.apiKey(), null, null, null, null,
                 false, false, modelName, LLM_TIMEOUT, 0, null, null,
-                ObservationRegistry.NOOP, null, List.of());
+                observationRegistry, null, List.of());
     }
 
     public void clearCache() {

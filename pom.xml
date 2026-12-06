@@ -80,6 +80,12 @@
             <artifactId>spring-ai-starter-vector-store-pgvector</artifactId>
         </dependency>
 
+        <!-- OpenTelemetry：Observation→OTel span 桥接 + OTLP 导出（Langfuse 试点，读标准 OTEL_* 环境变量） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+        </dependency>
+
         <!-- Spring AI Alibaba - agent-framework (ReactAgent 运行时) -->
         <dependency>
             <groupId>com.alibaba.cloud.ai</groupId>
