@@ -5,6 +5,7 @@ import io.micrometer.observation.Observation;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.observation.ChatModelObservationContext;
@@ -96,6 +97,22 @@ class LangfuseContentObservationFilterTest {
         assertThat(attr(context, "gen_ai.completion"))
                 .contains("[tool_call] test_tool({\\\"symbol\\\":\\\"600519\\\"})");
         assertThat(attr(context, "output.value")).contains("[tool_call] test_tool(");
+    }
+
+    @Test
+    void toolResultMessageIsRenderedIntoPromptMessages() {
+        // ToolResponseMessage.getText() 在 2.1 恒为空串，必须走 getResponses() 才能进 gen_ai.prompt
+        Message toolResult = ToolResponseMessage.builder()
+                .responses(List.of(new ToolResponseMessage.ToolResponse("call-1", "test_tool", "快讯正文内容")))
+                .build();
+        Prompt prompt = new Prompt(List.of(new UserMessage("查询 600519"), toolResult));
+
+        Observation.Context context = filter.map(context(prompt));
+
+        assertThat(attr(context, "gen_ai.prompt"))
+                .contains("\"role\":\"tool\"")
+                .contains("test_tool → 快讯正文内容");
+        assertThat(attr(context, "input.value")).contains("[tool] test_tool → 快讯正文内容");
     }
 
     @Test

@@ -31,6 +31,7 @@ import java.util.List;
  * 另补 gen_ai.tools（本轮工具定义 JSON）：Langfuse 无原生映射，落入观测 metadata.attributes 在 UI 可见。
  * 纯工具调用的消息（文本常为空）展开成 [tool_call] 条目：prompt 侧让消息流看到上一轮调了什么，
  * completion 侧让本轮输出看到模型发起了什么调用——与下一轮 prompt 里的 tool 角色结果正好配对。
+ * 工具结果消息（role=tool）走 getResponses() 取内容——2.1 的 getText() 对 ToolResponseMessage 恒为空串。
  */
 @Component
 public class LangfuseContentObservationFilter implements ObservationFilter {
@@ -64,7 +65,9 @@ public class LangfuseContentObservationFilter implements ObservationFilter {
         StringBuilder json = new StringBuilder("[");
         StringBuilder plain = new StringBuilder();
         for (Message message : messages) {
-            String text = message.getText();
+            // ToolResponseMessage.getText() 在 2.1 恒为空串（内容装在 ToolResultPart 里，joinText 只拼顶层 TextPart），
+            // 必须走 getResponses()，否则工具结果被空串判断整体跳过
+            String text = textOf(message);
             String toolCalls = message instanceof AssistantMessage assistant && !assistant.getToolCalls().isEmpty()
                     ? toolCallsText(assistant.getToolCalls()) : "";
             boolean textBlank = text == null || text.isBlank();
@@ -128,6 +131,21 @@ public class LangfuseContentObservationFilter implements ObservationFilter {
                     .append(call.arguments() != null ? call.arguments() : "").append(')');
         }
         return sb.toString();
+    }
+
+    /** 与 UsageRecordingInterceptor.textOf 同法：ToolResponseMessage 必须走 getResponses()，getText() 在 2.1 恒为空串 */
+    private static String textOf(Message message) {
+        if (message instanceof ToolResponseMessage toolMessage) {
+            StringBuilder sb = new StringBuilder();
+            for (ToolResponseMessage.ToolResponse response : toolMessage.getResponses()) {
+                if (!sb.isEmpty()) {
+                    sb.append('\n');
+                }
+                sb.append(response.name()).append(" → ").append(response.responseData());
+            }
+            return sb.toString();
+        }
+        return message.getText() != null ? message.getText() : "";
     }
 
     private void appendCompletionAttributes(ChatModelObservationContext context) {

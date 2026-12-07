@@ -6,6 +6,7 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ModelRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -87,7 +88,7 @@ final class UsageRecordingInterceptor extends ModelInterceptor {
         return chars;
     }
 
-    /** DEBUG 用完整 prompt 文本：角色前缀逐条拼出（工具结果消息展开 name → responseData），末尾附请求参数与工具定义 */
+    /** DEBUG 用完整 prompt 文本：角色前缀逐条拼出（工具结果展开 name → responseData、assistant 工具调用展开 [tool_call]），末尾附请求参数与工具定义 */
     private static String promptText(ModelRequest request) {
         StringBuilder sb = new StringBuilder();
         SystemMessage system = request.getSystemMessage();
@@ -159,6 +160,19 @@ final class UsageRecordingInterceptor extends ModelInterceptor {
                 sb.append(response.name()).append(" → ").append(response.responseData());
             }
             return sb.toString();
+        }
+        // 纯工具调用的 assistant 消息文本为空，展开 [tool_call]（与 Langfuse filter 同格式），否则 dump 里是空段
+        if (message instanceof AssistantMessage assistant && !assistant.getToolCalls().isEmpty()) {
+            String text = message.getText() != null ? message.getText() : "";
+            StringBuilder calls = new StringBuilder();
+            for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+                if (!calls.isEmpty()) {
+                    calls.append('\n');
+                }
+                calls.append("[tool_call] ").append(call.name()).append('(')
+                        .append(call.arguments() != null ? call.arguments() : "").append(')');
+            }
+            return text.isBlank() ? calls.toString() : text + "\n" + calls;
         }
         return message.getText() != null ? message.getText() : "";
     }
