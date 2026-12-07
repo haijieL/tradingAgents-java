@@ -12,13 +12,15 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 
 import java.util.List;
 
 /**
  * 模型调用拦截器：挂在每次真实 LLM 调用的必经点上——
  *  - INFO 一行调用参数摘要（模型/温度、消息与工具数、prompt 体量、真实 token、耗时）；
- *  - DEBUG 输出完整 prompt 文本（Agent 链路调试，含业务数据）；
+ *  - DEBUG 输出完整 prompt 文本 + 本轮请求参数与工具定义清单（Agent 链路调试，含业务数据）；
  *  - token usage 累计进 {@link RunMetrics}（替代 output.length()/2 近似计数）。
  *
  * 必须置于拦截链最内层（最后加入）：兜底/重试的每次成功调用都恰好经过一次；
@@ -85,7 +87,7 @@ final class UsageRecordingInterceptor extends ModelInterceptor {
         return chars;
     }
 
-    /** DEBUG 用完整 prompt 文本：角色前缀逐条拼出（工具结果消息展开 name → responseData） */
+    /** DEBUG 用完整 prompt 文本：角色前缀逐条拼出（工具结果消息展开 name → responseData），末尾附请求参数与工具定义 */
     private static String promptText(ModelRequest request) {
         StringBuilder sb = new StringBuilder();
         SystemMessage system = request.getSystemMessage();
@@ -95,6 +97,51 @@ final class UsageRecordingInterceptor extends ModelInterceptor {
         for (Message message : request.getMessages()) {
             sb.append('[').append(message.getMessageType().name().toLowerCase()).append("]\n")
                     .append(textOf(message)).append('\n');
+        }
+        sb.append(optionsText(request.getOptions()));
+        sb.append(toolsText(request));
+        return sb.toString();
+    }
+
+    /** 本轮采样/生成参数：AgentLlmNode 传下的 ToolCallingChatOptions，即请求体的 model/temperature 等字段 */
+    private static String optionsText(ToolCallingChatOptions options) {
+        if (options == null) {
+            return "[options] 无\n";
+        }
+        StringBuilder sb = new StringBuilder("[options] model=").append(options.getModel())
+                .append(" temperature=").append(options.getTemperature())
+                .append(" topP=").append(options.getTopP())
+                .append(" topK=").append(options.getTopK())
+                .append(" maxTokens=").append(options.getMaxTokens())
+                .append(" frequencyPenalty=").append(options.getFrequencyPenalty())
+                .append(" presencePenalty=").append(options.getPresencePenalty());
+        if (options.getStopSequences() != null && !options.getStopSequences().isEmpty()) {
+            sb.append(" stopSequences=").append(options.getStopSequences());
+        }
+        sb.append('\n');
+        return sb.toString();
+    }
+
+    /** 本轮实际下发的工具定义：AgentLlmNode 构造 ModelRequest 时已把去重后的回调放进 options，动态回调兜底 */
+    private static String toolsText(ModelRequest request) {
+        List<ToolCallback> callbacks = request.getOptions() instanceof ToolCallingChatOptions options
+                && options.getToolCallbacks() != null
+                ? options.getToolCallbacks()
+                : request.getDynamicToolCallbacks();
+        if (callbacks == null || callbacks.isEmpty()) {
+            return "[tools] 无\n";
+        }
+        StringBuilder sb = new StringBuilder("[tools] ").append(callbacks.size()).append(" 个\n");
+        for (ToolCallback callback : callbacks) {
+            ToolDefinition definition = callback.getToolDefinition();
+            sb.append("- ").append(definition.name());
+            if (definition.description() != null && !definition.description().isBlank()) {
+                sb.append('：').append(definition.description());
+            }
+            if (definition.inputSchema() != null && !definition.inputSchema().isBlank()) {
+                sb.append("\n  schema: ").append(definition.inputSchema());
+            }
+            sb.append('\n');
         }
         return sb.toString();
     }

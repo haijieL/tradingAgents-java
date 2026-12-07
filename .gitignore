@@ -22,6 +22,7 @@ src/main/resources/static/
 # Env
 .env
 .qwen
+.zcode
 *.log
 logs/
 src/main/resources/application.yml

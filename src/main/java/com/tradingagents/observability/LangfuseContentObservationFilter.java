@@ -13,6 +13,9 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.observation.ChatModelObservationContext;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -25,6 +28,9 @@ import java.util.List;
  * 取完整 Prompt 与 ChatResponse，按 Langfuse 认的两种约定补属性：
  * - gen_ai.prompt / gen_ai.completion：Traceloop 风格 JSON 数组（Langfuse 渲染成结构化 messages）
  * - input.value / output.value：OpenInference 风格纯文本兜底
+ * 另补 gen_ai.tools（本轮工具定义 JSON）：Langfuse 无原生映射，落入观测 metadata.attributes 在 UI 可见。
+ * 纯工具调用的消息（文本常为空）展开成 [tool_call] 条目：prompt 侧让消息流看到上一轮调了什么，
+ * completion 侧让本轮输出看到模型发起了什么调用——与下一轮 prompt 里的 tool 角色结果正好配对。
  */
 @Component
 public class LangfuseContentObservationFilter implements ObservationFilter {
@@ -41,6 +47,7 @@ public class LangfuseContentObservationFilter implements ObservationFilter {
         try {
             appendPromptAttributes(chatContext);
             appendCompletionAttributes(chatContext);
+            appendToolAttributes(chatContext);
         } catch (Exception e) {
             // 内容捕获失败不影响主链路
             log.debug("Langfuse content capture skipped: {}", e.getMessage());
@@ -58,15 +65,20 @@ public class LangfuseContentObservationFilter implements ObservationFilter {
         StringBuilder plain = new StringBuilder();
         for (Message message : messages) {
             String text = message.getText();
-            if (text == null || text.isBlank()) {
+            String toolCalls = message instanceof AssistantMessage assistant && !assistant.getToolCalls().isEmpty()
+                    ? toolCallsText(assistant.getToolCalls()) : "";
+            boolean textBlank = text == null || text.isBlank();
+            if (textBlank && toolCalls.isEmpty()) {
                 continue;
             }
+            String content = textBlank ? toolCalls
+                    : toolCalls.isEmpty() ? text : text + "\n" + toolCalls;
             if (json.length() > 1) {
                 json.append(',');
             }
             json.append("{\"role\":\"").append(roleOf(message)).append("\",\"content\":\"")
-                    .append(escape(text)).append("\"}");
-            plain.append('[').append(roleOf(message)).append("] ").append(text).append("\n\n");
+                    .append(escape(content)).append("\"}");
+            plain.append('[').append(roleOf(message)).append("] ").append(content).append("\n\n");
         }
         if (json.length() <= 1) {
             return;
@@ -74,6 +86,48 @@ public class LangfuseContentObservationFilter implements ObservationFilter {
         json.append(']');
         context.addHighCardinalityKeyValue(KeyValue.of("gen_ai.prompt", truncate(json.toString())));
         context.addHighCardinalityKeyValue(KeyValue.of("input.value", truncate(plain.toString())));
+    }
+
+    /** 本轮下发给模型的工具定义清单（advisor 合并后的 options 携带全部回调，含结构化输出的内置工具） */
+    private void appendToolAttributes(ChatModelObservationContext context) {
+        Prompt prompt = context.getRequest();
+        if (prompt == null || !(prompt.getOptions() instanceof ToolCallingChatOptions options)) {
+            return;
+        }
+        List<ToolCallback> callbacks = options.getToolCallbacks();
+        if (callbacks == null || callbacks.isEmpty()) {
+            return;
+        }
+        StringBuilder json = new StringBuilder("[");
+        for (ToolCallback callback : callbacks) {
+            ToolDefinition definition = callback.getToolDefinition();
+            if (json.length() > 1) {
+                json.append(',');
+            }
+            json.append("{\"name\":\"").append(escape(definition.name())).append('"');
+            if (definition.description() != null && !definition.description().isBlank()) {
+                json.append(",\"description\":\"").append(escape(definition.description())).append('"');
+            }
+            if (definition.inputSchema() != null && !definition.inputSchema().isBlank()) {
+                json.append(",\"input_schema\":").append(definition.inputSchema());
+            }
+            json.append('}');
+        }
+        json.append(']');
+        context.addHighCardinalityKeyValue(KeyValue.of("gen_ai.tools", truncate(json.toString())));
+    }
+
+    /** assistant 工具调用请求展开为 name(arguments)，与 ToolResponseMessage 的 name → responseData 对应 */
+    private static String toolCallsText(List<AssistantMessage.ToolCall> toolCalls) {
+        StringBuilder sb = new StringBuilder();
+        for (AssistantMessage.ToolCall call : toolCalls) {
+            if (!sb.isEmpty()) {
+                sb.append('\n');
+            }
+            sb.append("[tool_call] ").append(call.name()).append('(')
+                    .append(call.arguments() != null ? call.arguments() : "").append(')');
+        }
+        return sb.toString();
     }
 
     private void appendCompletionAttributes(ChatModelObservationContext context) {
@@ -88,14 +142,18 @@ public class LangfuseContentObservationFilter implements ObservationFilter {
                 continue;
             }
             String text = assistant.getText();
-            if (text == null || text.isBlank()) {
+            // 纯工具调用的输出文本常为空：展开 [tool_call] 让 Langfuse 看到本轮让模型做了什么调用
+            String toolCalls = assistant.getToolCalls().isEmpty() ? "" : toolCallsText(assistant.getToolCalls());
+            boolean textBlank = text == null || text.isBlank();
+            if (textBlank && toolCalls.isEmpty()) {
                 continue;
             }
+            String content = textBlank ? toolCalls : toolCalls.isEmpty() ? text : text + "\n" + toolCalls;
             if (json.length() > 1) {
                 json.append(',');
             }
-            json.append("{\"role\":\"assistant\",\"content\":\"").append(escape(text)).append("\"}");
-            plain.append(text).append("\n\n");
+            json.append("{\"role\":\"assistant\",\"content\":\"").append(escape(content)).append("\"}");
+            plain.append(content).append("\n\n");
         }
         if (json.length() <= 1) {
             return;
