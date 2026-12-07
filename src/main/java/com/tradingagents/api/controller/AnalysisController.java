@@ -6,6 +6,7 @@ import com.tradingagents.api.dto.AnalysisResponse;
 import com.tradingagents.core.event.GraphEvent;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import io.opentelemetry.context.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -32,7 +33,13 @@ public class AnalysisController {
     private final AnalysisService analysisService;
     /** Boot 4.2 自动装配的 Jackson 3 mapper（ISO 日期默认，与 MVC 消息转换器同源） */
     private final JsonMapper jsonMapper;
-    private final ExecutorService sseExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    /**
+     * taskWrapping：提交时快照 OTel 上下文、执行时挂载——分析 run 的 virtual 线程内
+     * DB/仓库 span 归回 POST /api/analysis/stream trace（否则各成噪音 trace）。
+     * 同 AdvisorService：ThreadPerTaskExecutor 探针拦不到，须应用层包。
+     */
+    private final ExecutorService sseExecutor =
+            Context.taskWrapping(Executors.newVirtualThreadPerTaskExecutor());
 
     public AnalysisController(AnalysisService analysisService, JsonMapper jsonMapper) {
         this.analysisService = analysisService;

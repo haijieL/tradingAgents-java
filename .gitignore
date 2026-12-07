@@ -29,8 +29,5 @@ src/main/resources/application.yml
 # Local docs
 docs/
 
-# Local run scripts（含密钥/本地路径，不入库）
-/run-otel-pilot.sh
-
 # Workspace instructions（本地说明，不入库）
 AGENTS.md

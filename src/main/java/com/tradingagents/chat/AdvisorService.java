@@ -4,6 +4,7 @@ import com.tradingagents.chat.entity.ChatMessage;
 import com.tradingagents.chat.entity.ChatSession;
 import com.tradingagents.chat.repository.ChatMessageRepository;
 import com.tradingagents.chat.repository.ChatSessionRepository;
+import io.opentelemetry.context.Context;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -29,7 +30,13 @@ public class AdvisorService {
     private final ChatMessageRepository messageRepo;
     private final AdvisorAgent advisorAgent;
     private final JsonMapper jsonMapper;
-    private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    /**
+     * taskWrapping：提交时快照 OTel 上下文、执行时挂载——virtual 线程内的 DB/仓库 span
+     * 归回发起请求的 trace（Langfuse 按 traceId 建档，否则每条 SQL 各成一条噪音 trace）。
+     * ThreadPerTaskExecutor 不被 javaagent executors 探针拦截，必须应用层自己包。
+     */
+    private final ExecutorService executor =
+            Context.taskWrapping(Executors.newVirtualThreadPerTaskExecutor());
 
     public AdvisorService(ChatSessionRepository sessionRepo,
                           ChatMessageRepository messageRepo,
