@@ -84,6 +84,10 @@ public class AnalysisReport {
     @Column(name = "state_snapshot", columnDefinition = "TEXT")
     private String stateSnapshot; // AgentState中间结果JSON快照
 
+    // ===== SAA 原生断点 =====
+    @Column(name = "graph_fingerprint", length = 64)
+    private String graphFingerprint; // 建图拓扑指纹（GraphFingerprint），resume 前比对不一致拒绝续跑
+
     @PrePersist
     void prePersist() {
         if (createdAt == null) createdAt = LocalDateTime.now();

@@ -4,7 +4,10 @@ import com.tradingagents.api.dto.AnalysisRequest;
 import com.tradingagents.api.dto.AnalysisResponse;
 import com.tradingagents.api.entity.AnalysisReport;
 import com.tradingagents.api.repository.AnalysisReportRepository;
+import com.tradingagents.api.repository.GraphCheckpointRepository;
 import com.tradingagents.core.event.GraphEvent;
+import com.tradingagents.core.graph.DbCheckpointSaver;
+import com.tradingagents.core.graph.GraphFingerprint;
 import com.tradingagents.core.graph.GraphRunContext;
 import com.tradingagents.core.graph.PipelineService;
 import com.tradingagents.core.graph.RunMetrics;
@@ -36,8 +39,9 @@ import java.util.function.Consumer;
 
 /**
  * 分析服务 - 编排数据准备 + RAG经验召回 + 单图执行（SAA StateGraph）+ 断点续连 + 报告持久化。
- * 断点契约不变：analysis_report.stage + state_snapshot JSON（键名与旧快照兼容），
- * resume 通过入口条件边路由（StateKeys.RESUME_STAGE）跳过已完成阶段。
+ * 断点双轨：native 轨 = SAA 框架级边界 checkpoint + withResume 续跑（指纹护栏拒绝异构图）；
+ * 快照轨 = analysis_report.stage + state_snapshot JSON（键名与旧快照兼容），resume 通过入口
+ * 条件边路由（StateKeys.RESUME_STAGE）跳过已完成阶段——旧报告无 checkpoint 行时行为不变。
  */
 @Service
 public class AnalysisService {
@@ -52,6 +56,7 @@ public class AnalysisService {
     private final ClsTelegraphProvider clsProvider;
     private final TencentDataProvider tencentProvider;
     private final AnalysisReportRepository reportRepository;
+    private final GraphCheckpointRepository checkpointRepository;
     private final AgentMemoryService memoryService;
     /** Boot 4.2 自动装配的 Jackson 3 mapper（java.time 内建、ISO 默认），快照序列化与 SSE 同源 */
     private final JsonMapper jsonMapper;
@@ -64,6 +69,7 @@ public class AnalysisService {
                            ClsTelegraphProvider clsProvider,
                            TencentDataProvider tencentProvider,
                            AnalysisReportRepository reportRepository,
+                           GraphCheckpointRepository checkpointRepository,
                            AgentMemoryService memoryService,
                            JsonMapper jsonMapper) {
         this.pipelineService = pipelineService;
@@ -74,6 +80,7 @@ public class AnalysisService {
         this.clsProvider = clsProvider;
         this.tencentProvider = tencentProvider;
         this.reportRepository = reportRepository;
+        this.checkpointRepository = checkpointRepository;
         this.memoryService = memoryService;
         this.jsonMapper = jsonMapper;
     }
@@ -97,7 +104,7 @@ public class AnalysisService {
             report.setStockName(state.getStockName());
             report.setRecalledMemories(state.getContext(StateKeys.RECALLED_MEMORIES));
 
-            GraphRunResult runResult = executeGraphWithCheckpoint(state, eventListener, 0, report);
+            GraphRunResult runResult = executeGraphWithCheckpoint(state, eventListener, 0, report, false);
 
             long totalMs = System.currentTimeMillis() - start;
             AnalysisResponse response = AnalysisResponse.from(runResult.data(), runResult.metrics(),
@@ -140,7 +147,7 @@ public class AnalysisService {
             log.info("Resuming analysis for {} from stage {} (index={})",
                     report.getStockCode(), report.getStage(), resumeStage);
 
-            GraphRunResult runResult = executeGraphWithCheckpoint(state, eventListener, resumeStage, report);
+            GraphRunResult runResult = executeGraphWithCheckpoint(state, eventListener, resumeStage, report, true);
 
             long totalMs = System.currentTimeMillis() - start;
             AnalysisResponse response = AnalysisResponse.from(runResult.data(), runResult.metrics(),
@@ -168,8 +175,21 @@ public class AnalysisService {
 
     // ===== 内部方法 =====
 
+    /**
+     * 断点双轨：
+     * <ul>
+     *   <li><b>native 轨</b>：resume 且 {@code graph_checkpoint} 行存在 且 建图指纹与落库一致 →
+     *       框架从最新边界 checkpoint 续跑（withResume + 空 inputs，restoreState 仅提供
+     *       enabledAgents/stockCode/tokenSeed 与断点回调）。指纹不一致（pipeline 热更新/
+     *       enabledAgents 变更）拒绝续跑；行缺失/损坏回退快照轨。</li>
+     *   <li><b>快照轨</b>：restoreState 重建键子集 + getResumeStageIndex 反查 +
+     *       RESUME_STAGE 入口路由（行为与无 checkpoint 机制时逐字节一致）。</li>
+     * </ul>
+     * 阶段完成回调两轨共用：native 续跑时被跳过阶段的屏障不触发，回调自然从续跑阶段开始写
+     * {@code analysis_report.stage}/快照——前端契约不动。
+     */
     private GraphRunResult executeGraphWithCheckpoint(AgentState state, Consumer<GraphEvent> listener,
-                                                     int startFrom, AnalysisReport report) {
+                                                     int startFrom, AnalysisReport report, boolean resuming) {
         RunMetrics metrics = new RunMetrics();
         metrics.addTokens(state.getTokenSeed());
         GraphRunContext run = new GraphRunContext(listener, metrics, (stageIndex, stageId, data) -> {
@@ -186,10 +206,34 @@ public class AnalysisService {
         });
 
         SaaPipelineGraph pipeline = pipelineService.buildGraph(state.getEnabledAgents(), run);
+        String fingerprint = GraphFingerprint.of(pipeline.stages());
+        String threadId = SaaGraphRunner.threadIdFor(report.getId());
+        DbCheckpointSaver saver = DbCheckpointSaver.forStageBoundaries(checkpointRepository, jsonMapper, pipeline.stages());
+
+        if (resuming) {
+            boolean rowPresent = saver.get(threadId).isPresent();
+            boolean fingerprintMatched = fingerprint.equals(report.getGraphFingerprint());
+            if (rowPresent && !fingerprintMatched) {
+                // 拒绝续跑在 buildGraph 之后、图执行之前——不烧 token
+                throw new IllegalStateException(
+                        "图拓扑已变化（graph_fingerprint 不一致），原生断点续跑不可用，请重新发起分析；"
+                                + "stored=" + report.getGraphFingerprint() + " current=" + fingerprint);
+            }
+            if (rowPresent) {
+                log.info("Native checkpoint resume for report {} (thread={}, fingerprint matched)", report.getId(), threadId);
+                // checkpoint.state 是真相源，续跑 inputs 必须为空；RESUME_STAGE 路由键在 resume 下无效（入口路由不遍历）
+                SaaGraphRunner runner = new SaaGraphRunner(pipeline, run, state.getStockCode(), threadId, saver);
+                return new GraphRunResult(runner.invoke(Map.of(), true), metrics);
+            }
+            log.info("No native checkpoint row for report {} — falling back to snapshot resume (stage={})",
+                    report.getId(), report.getStage());
+        }
+
+        report.setGraphFingerprint(fingerprint);
         Map<String, Object> inputs = state.toInputs();
         inputs.put(StateKeys.RESUME_STAGE, startFrom);
 
-        SaaGraphRunner runner = new SaaGraphRunner(pipeline, run, state.getStockCode());
+        SaaGraphRunner runner = new SaaGraphRunner(pipeline, run, state.getStockCode(), threadId, saver);
         return new GraphRunResult(runner.invoke(inputs), metrics);
     }
 
@@ -208,7 +252,7 @@ public class AnalysisService {
     }
 
     /**
-     * 运行期真实解析的模型元数据 → 报告列（§10-2：替代硬编码 openai/qwen3.7-plus）。
+     * 运行期真实解析的模型元数据 → 报告列。
      * 决策类节点计入 deep_model，其余（分析/辩论）计入 quick_model；同类多个模型逗号并列。
      * 度量为空（无节点成功执行）时保持列原值（null）。
      */
@@ -289,7 +333,7 @@ public class AnalysisService {
         return sb.toString();
     }
 
-    /** resume 重载上下文的K线条数（无请求参数，沿用原 resume 固定值） */
+    /** resume 重载上下文的K线条数 */
     private static final int RESUME_KLINE_DAYS = 120;
 
     /**
@@ -334,8 +378,7 @@ public class AnalysisService {
     }
 
     /**
-     * 市场/消息面/基本面上下文装载——首跑与 resume 共用同一口径：同一批数据源、同一构建函数
-     * （修复 resume 此前指标用 buildIndicatorSummary、且缺 sector/index 上下文的口径漂移）。
+     * 市场/消息面/基本面上下文装载——首跑与 resume 共用同一口径：同一批数据源、同一构建函数。
      * 各数据源独立容错：单个源失败仅 warn 跳过，不中断装载。
      */
     private void loadMarketContexts(AgentState state, String code, String stockName, int days) {

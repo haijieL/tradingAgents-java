@@ -64,6 +64,7 @@ public class AdvisorService {
 
     @Transactional
     public void deleteSession(Long sessionId) {
+        advisorAgent.releaseSession(sessionId);
         sessionRepo.deleteById(sessionId);
     }
 

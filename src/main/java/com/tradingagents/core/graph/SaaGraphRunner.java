@@ -1,7 +1,9 @@
 package com.tradingagents.core.graph;
 
+import com.alibaba.cloud.ai.graph.CompileConfig;
 import com.alibaba.cloud.ai.graph.CompiledGraph;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
+import com.alibaba.cloud.ai.graph.checkpoint.config.SaverConfig;
 import com.alibaba.cloud.ai.graph.streaming.RunEvent;
 import com.alibaba.cloud.ai.graph.streaming.StreamOptions;
 import com.tradingagents.core.event.GraphEvent;
@@ -16,6 +18,12 @@ import java.util.Set;
  * 映射为 SSE 事件流（阶段循环 / 分段执行由 SAA 框架承担）。
  * RUN_COMPLETED 载荷即终态数据；流正常结束但无终态视为异常；RUN_FAILED 转 GRAPH_ERROR
  * 并抛 {@link GraphExecutionException}（对外签名/异常契约不变）。
+ *
+ * <p>原生断点：构造时给 {@code threadId + DbCheckpointSaver} 即启用——compile 带
+ * SaverConfig（无 interruptAfter），框架每节点转换后调 saver.put（saver 内部做边界过滤），
+ * resume 入口带 withResume + 空 inputs（checkpoint 是状态真相源，入口条件边路由在 resume
+ * 下不被遍历）。成功路径手动 release 清行（框架默认不自动清）；失败路径不 release——
+ * checkpoint 保留正是续跑所需。
  */
 public class SaaGraphRunner {
 
@@ -29,21 +37,57 @@ public class SaaGraphRunner {
     private final SaaPipelineGraph pipeline;
     private final GraphRunContext run;
     private final String stockCode;
+    /** 原生断点线程 id（analysis-{reportId}）；null = 不启用原生 checkpoint */
+    private final String threadId;
+    private final DbCheckpointSaver checkpointSaver;
 
     public SaaGraphRunner(SaaPipelineGraph pipeline, GraphRunContext run, String stockCode) {
+        this(pipeline, run, stockCode, null, null);
+    }
+
+    public SaaGraphRunner(SaaPipelineGraph pipeline, GraphRunContext run, String stockCode,
+                          String threadId, DbCheckpointSaver checkpointSaver) {
         this.pipeline = pipeline;
         this.run = run;
         this.stockCode = stockCode;
+        this.threadId = threadId;
+        this.checkpointSaver = checkpointSaver;
+    }
+
+    /** 线程 id 约定：saver 行主键与 RunnableConfig.threadId 共用 */
+    public static String threadIdFor(Long reportId) {
+        return "analysis-" + reportId;
     }
 
     /**
      * 执行整图，返回终态数据（键名见 {@link StateKeys}）
      */
     public Map<String, Object> invoke(Map<String, Object> inputs) {
+        return invoke(inputs, false);
+    }
+
+    /**
+     * 执行整图；{@code resumeFromCheckpoint}=true 时带 withResume 从最新边界 checkpoint 续跑，
+     * 此时 inputs 必须为空 Map（checkpoint.state 是真相源，传快照 inputs 会覆盖回去）。
+     */
+    public Map<String, Object> invoke(Map<String, Object> inputs, boolean resumeFromCheckpoint) {
         RunEventSseBridge bridge = new RunEventSseBridge(run, stockCode);
+        RunnableConfig runnableConfig;
         try {
-            CompiledGraph compiled = pipeline.stateGraph().compile();
-            compiled.streamEvents(inputs, RunnableConfig.builder().build(), STREAM_OPTIONS)
+            RunnableConfig.Builder config = RunnableConfig.builder();
+            if (threadId != null) {
+                config.threadId(threadId);
+                if (resumeFromCheckpoint) {
+                    config.resume();
+                }
+            }
+            runnableConfig = config.build();
+            CompiledGraph compiled = threadId != null
+                    ? pipeline.stateGraph().compile(CompileConfig.builder()
+                            .saverConfig(SaverConfig.builder().register(checkpointSaver).build())
+                            .build())
+                    : pipeline.stateGraph().compile();
+            compiled.streamEvents(inputs, runnableConfig, STREAM_OPTIONS)
                     .doOnNext(bridge::onEvent)
                     .blockLast();
         } catch (Exception e) {
@@ -54,11 +98,15 @@ public class SaaGraphRunner {
             }
             throw new GraphExecutionException("Graph execution failed: " + failureMessage(bridge, e), e);
         }
-        // RUN_FAILED 以终态事件收尾（流正常 complete），异常在此转换
+        // RUN_FAILED 以终态事件收尾（流正常 complete，blockLast 不抛）——release 必须在
+        // failure 判定之后：失败路径不得清理 checkpoint（保留正是续跑所需）
         RunEvent.Failure failure = bridge.failure();
         if (failure != null) {
             log.error("Graph execution failed for stock: {}: {}", stockCode, failure.message());
             throw new GraphExecutionException("Graph execution failed: " + failure.message(), null);
+        }
+        if (threadId != null) {
+            checkpointSaver.release(runnableConfig);
         }
         Map<String, Object> state = bridge.finalState();
         if (state == null) {

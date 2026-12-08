@@ -1,14 +1,17 @@
 package com.tradingagents.chat;
 
+import com.alibaba.cloud.ai.graph.OverAllState;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.interceptor.modelfallback.ModelFallbackInterceptor;
-import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
 import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
+import com.alibaba.cloud.ai.graph.serializer.plain_text.jackson.SpringAIJacksonStateSerializer;
 import com.tradingagents.chat.tool.KlineQueryTool;
 import com.tradingagents.chat.tool.MemorySearchTool;
 import com.tradingagents.chat.tool.NewsQueryTool;
 import com.tradingagents.chat.tool.PositionQueryTool;
+import com.tradingagents.core.graph.DbCheckpointSaver;
+import com.tradingagents.api.repository.GraphCheckpointRepository;
 import com.tradingagents.model.ModelClientResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,11 +21,13 @@ import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 投研顾问 Agent - 独立对话式 AI 顾问（ReactAgent 内核）
  * 拥有 tool-calling 能力（K线、新闻、记忆、持仓查询）
- * 多轮记忆由 MemorySaver 按 threadId 维护（进程内；重启丢运行时上下文，DB 历史仍在）
+ * 多轮会话上下文由 DbCheckpointSaver 按 threadId=chat-{sessionId} 持久化（重启可接续），
+ * 状态含 Message 对象，序列化走框架 typed serializer（plain JSON 会丢类型）
  * 支持模型热切换：每次会话按最新配置重建轻量 ReactAgent，共享 saver
  */
 @Component
@@ -56,16 +61,25 @@ public class AdvisorAgent {
     private final ModelClientResolver modelClientResolver;
     private final ToolCallback[] toolCallbacks;
 
-    /** 进程内会话记忆，按 threadId=chat-{sessionId} 维护 */
-    private final MemorySaver saver = MemorySaver.builder().build();
+    /** 会话上下文持久化（不过滤、不自动 release；清理由会话删除驱动） */
+    private final DbCheckpointSaver saver;
 
     public AdvisorAgent(ModelClientResolver modelClientResolver,
                         KlineQueryTool klineTool,
                         NewsQueryTool newsTool,
                         MemorySearchTool memoryTool,
-                        PositionQueryTool positionTool) {
+                        PositionQueryTool positionTool,
+                        GraphCheckpointRepository checkpointRepository,
+                        JsonMapper jsonMapper) {
         this.modelClientResolver = modelClientResolver;
         this.toolCallbacks = ToolCallbacks.from(klineTool, newsTool, memoryTool, positionTool);
+        this.saver = DbCheckpointSaver.forTypedState(checkpointRepository, jsonMapper,
+                new SpringAIJacksonStateSerializer(OverAllState::new));
+    }
+
+    /** 会话删除时清行（运行时上下文随会话生命周期） */
+    public void releaseSession(Long sessionId) {
+        saver.release("chat-" + sessionId);
     }
 
     /**
