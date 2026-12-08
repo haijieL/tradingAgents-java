@@ -1,61 +1,51 @@
 <template>
   <div class="market-data">
-    <!-- 主模块：股票列表 + K线 -->
-    <el-card class="main-module" shadow="never">
-      <div class="main-module-inner">
-        <!-- 左侧：股票列表 -->
-        <div class="stock-sidebar">
-          <div class="sidebar-header">
-            <span class="sidebar-title">已注册股票</span>
-            <el-button size="small" text type="primary" @click="loadStocks">刷新</el-button>
-          </div>
-          <div class="stock-list">
-            <div
-              v-for="s in stocks" :key="s.code"
-              class="stock-item"
-              :class="{ active: selectedStock && selectedStock.code === s.code }"
-              @click="selectStock(s)"
-            >
-              <div class="stock-info">
-                <span class="stock-name">{{ s.name }}</span>
-                <span class="stock-code">{{ s.code }} · {{ s.market }}</span>
-              </div>
-              <el-button size="small" text type="primary" @click.stop="syncStock(s.code)" class="sync-btn">同步</el-button>
-            </div>
-            <el-empty v-if="stocks.length === 0" description="暂无股票" :image-size="48" />
-          </div>
+    <!-- 股票列表 + K线 一体 -->
+    <section class="kline-section">
+      <div class="stock-sidebar">
+        <div class="sidebar-header">
+          <span class="section-title">已注册股票</span>
+          <el-button size="small" text type="primary" @click="loadStocks">刷新</el-button>
         </div>
-        <!-- 右侧：K线图 -->
-        <div class="chart-area">
-          <div class="chart-header" v-if="selectedStock">
-            <span class="chart-title">{{ selectedStock.name }} <span class="chart-code">{{ selectedStock.code }}</span></span>
-            <el-radio-group v-model="period" size="small" @change="loadChart">
-              <el-radio-button value="daily">日K</el-radio-button>
-              <el-radio-button value="weekly">周K</el-radio-button>
-              <el-radio-button value="monthly">月K</el-radio-button>
-            </el-radio-group>
+        <div class="stock-list">
+          <div
+            v-for="s in stocks" :key="s.code"
+            class="stock-item"
+            :class="{ active: selectedStock && selectedStock.code === s.code }"
+            @click="selectStock(s)"
+          >
+            <div class="stock-info">
+              <span class="stock-name">{{ s.name }}</span>
+              <span class="stock-code">{{ s.code }} · {{ s.market }}</span>
+            </div>
+            <el-button size="small" text type="primary" @click.stop="syncStock(s.code)" class="sync-btn">同步</el-button>
           </div>
-          <div class="chart-container">
-            <v-chart v-if="chartOption" :option="chartOption" autoresize class="chart" />
-            <el-empty v-else :description="selectedStock ? '暂无K线数据，请先同步' : '选择左侧股票查看K线'" :image-size="72" />
-          </div>
+          <el-empty v-if="stocks.length === 0" description="暂无股票" :image-size="48" />
         </div>
       </div>
-    </el-card>
+      <div class="chart-area">
+        <div class="chart-header" v-if="selectedStock">
+          <span class="chart-title">{{ selectedStock.name }} <span class="chart-code">{{ selectedStock.code }}</span></span>
+          <el-radio-group v-model="period" size="small" @change="loadChart">
+            <el-radio-button value="daily">日K</el-radio-button>
+            <el-radio-button value="weekly">周K</el-radio-button>
+            <el-radio-button value="monthly">月K</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="chart-container">
+          <v-chart v-if="chartOption" :option="chartOption" autoresize theme="app-light" class="chart" />
+          <el-empty v-else :description="selectedStock ? '暂无K线数据，请先同步' : '选择左侧股票查看K线'" :image-size="72" />
+        </div>
+      </div>
+    </section>
 
-    <!-- 下方：情绪 + 快讯 并排 -->
+    <!-- 情绪 / 快讯 双栏 -->
     <div class="info-row">
-      <!-- 市场情绪 -->
-      <el-card class="info-card" shadow="never">
-        <template #header>
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="card-icon">📊</span>
-              <span>市场情绪</span>
-            </div>
-            <el-button size="small" type="primary" text @click="syncSentiment" :loading="sentimentSyncing">同步</el-button>
-          </div>
-        </template>
+      <section class="info-col">
+        <div class="section-head">
+          <h3 class="section-title">市场情绪</h3>
+          <el-button size="small" type="primary" text @click="syncSentiment" :loading="sentimentSyncing">同步</el-button>
+        </div>
         <div v-if="sentimentData" class="sentiment-content">
           <div class="sentiment-date">{{ sentimentData.tradeDate }}</div>
           <div class="sentiment-stats">
@@ -73,7 +63,7 @@
             </div>
           </div>
           <div class="sentiment-level">
-            <el-tag :type="sentimentTagType" effect="dark" round size="large">
+            <el-tag :type="sentimentTagType" effect="plain" round size="large">
               {{ sentimentLabel }}
             </el-tag>
             <span v-if="sentimentData.upDownRatio" class="ratio-text">
@@ -81,10 +71,10 @@
             </span>
           </div>
           <div v-if="sentimentData.consecutivePanicDays > 0" class="sentiment-warning panic">
-            ⚠️ 连续恐慌 {{ sentimentData.consecutivePanicDays }} 天
+            连续恐慌 {{ sentimentData.consecutivePanicDays }} 天
           </div>
           <div v-if="sentimentData.consecutiveEuphoricDays > 0" class="sentiment-warning euphoric">
-            🔥 连续亢奋 {{ sentimentData.consecutiveEuphoricDays }} 天
+            连续亢奋 {{ sentimentData.consecutiveEuphoricDays }} 天
           </div>
           <div v-if="sentimentTrend.length > 1" class="sentiment-trend">
             <div class="trend-title">近{{ sentimentTrend.length }}日涨跌比趋势</div>
@@ -92,19 +82,13 @@
           </div>
         </div>
         <el-empty v-else description="暂无情绪数据，点击同步获取" :image-size="48" />
-      </el-card>
+      </section>
 
-      <!-- 财联社快讯 -->
-      <el-card class="info-card" shadow="never">
-        <template #header>
-          <div class="card-header">
-            <div class="card-title-group">
-              <span class="card-icon">⚡</span>
-              <span>财联社快讯</span>
-            </div>
-            <el-button size="small" type="primary" text @click="loadClsTelegraph" :loading="clsLoading">刷新</el-button>
-          </div>
-        </template>
+      <section class="info-col">
+        <div class="section-head">
+          <h3 class="section-title">财联社快讯</h3>
+          <el-button size="small" type="primary" text @click="loadClsTelegraph" :loading="clsLoading">刷新</el-button>
+        </div>
         <div class="cls-list">
           <div v-for="(item, idx) in clsItems" :key="idx" class="cls-item" :class="{ important: item.level === 'S' }">
             <span v-if="item.level === 'S'" class="cls-badge">重要</span>
@@ -114,14 +98,14 @@
           <el-empty v-if="clsItems.length === 0 && !clsLoading" description="暂无快讯" :image-size="40" />
           <div v-if="clsLoading" class="cls-loading">加载中...</div>
         </div>
-      </el-card>
+      </section>
     </div>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted, computed, nextTick } from 'vue'
-import { use } from 'echarts/core'
+import * as echarts from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { CandlestickChart, BarChart, LineChart } from 'echarts/charts'
 import {
@@ -131,12 +115,11 @@ import {
 import VChart from 'vue-echarts'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import * as echarts from 'echarts/core'
-import { LineChart as ELineChart } from 'echarts/charts'
-import { GridComponent as EGridComponent, TooltipComponent as ETooltipComponent } from 'echarts/components'
-echarts.use([ELineChart, EGridComponent, ETooltipComponent, CanvasRenderer])
+import { registerAppTheme, CHART_UP, CHART_DOWN, CHART_ACCENT } from '../utils/chartTheme'
 
-use([
+registerAppTheme()
+
+echarts.use([
   CanvasRenderer, CandlestickChart, BarChart, LineChart,
   TitleComponent, TooltipComponent, GridComponent,
   DataZoomComponent, LegendComponent
@@ -173,7 +156,7 @@ const sentimentTagType = computed(() => {
 function renderSentimentChart() {
   if (!sentimentChartRef.value || sentimentTrend.value.length < 2) return
   if (!sentimentChartInstance) {
-    sentimentChartInstance = echarts.init(sentimentChartRef.value)
+    sentimentChartInstance = echarts.init(sentimentChartRef.value, 'app-light')
   }
   const trend = [...sentimentTrend.value].reverse()
   const dates = trend.map(d => d.tradeDate.slice(5))
@@ -183,9 +166,6 @@ function renderSentimentChart() {
     animation: false,
     tooltip: {
       trigger: 'axis',
-      backgroundColor: 'rgba(30,34,40,0.95)',
-      borderColor: 'rgba(255,255,255,0.18)',
-      textStyle: { fontSize: 12, color: '#e8eaed' },
       formatter: (params) => {
         const p = params[0]
         const idx = p.dataIndex
@@ -197,35 +177,30 @@ function renderSentimentChart() {
     grid: { left: 40, right: 10, top: 10, bottom: 20 },
     xAxis: {
       type: 'category', data: dates,
-      axisLabel: { fontSize: 10, color: '#71717a' },
-      axisLine: { lineStyle: { color: 'rgba(255,255,255,0.18)' } },
       axisTick: { show: false }
     },
     yAxis: {
       type: 'value', name: '涨跌比',
-      nameTextStyle: { fontSize: 10, color: '#71717a' },
-      splitLine: { lineStyle: { color: 'rgba(255,255,255,0.10)', type: 'dashed' } },
-      axisLabel: { fontSize: 10, color: '#71717a' },
-      axisLine: { show: false }
+      nameTextStyle: { fontSize: 10 }
     },
     series: [{
       type: 'line', data: ratios,
       smooth: true, symbol: 'circle', symbolSize: 6,
-      lineStyle: { width: 2, color: '#8b5cf6' },
-      itemStyle: { color: '#8b5cf6' },
+      lineStyle: { width: 2, color: CHART_ACCENT },
+      itemStyle: { color: CHART_ACCENT },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: 'rgba(139,92,246,0.15)' },
-          { offset: 1, color: 'rgba(139,92,246,0.02)' }
+          { offset: 0, color: 'rgba(59,130,246,0.15)' },
+          { offset: 1, color: 'rgba(59,130,246,0.02)' }
         ])
       },
       markLine: {
         silent: true, symbol: 'none',
-        lineStyle: { type: 'dashed', color: '#fbbf24', width: 1 },
+        lineStyle: { type: 'dashed', color: '#d97706', width: 1 },
         data: [
-          { yAxis: 0.3, label: { formatter: '恐慌线', fontSize: 10, color: '#f87171' }, lineStyle: { color: '#f87171' } },
-          { yAxis: 1.0, label: { formatter: '均衡线', fontSize: 10, color: '#71717a' }, lineStyle: { color: '#71717a' } },
-          { yAxis: 3.0, label: { formatter: '亢奋线', fontSize: 10, color: '#fbbf24' }, lineStyle: { color: '#fbbf24' } }
+          { yAxis: 0.3, label: { formatter: '恐慌线', fontSize: 10, color: CHART_UP }, lineStyle: { color: CHART_UP } },
+          { yAxis: 1.0, label: { formatter: '均衡线', fontSize: 10, color: '#86909c' }, lineStyle: { color: '#86909c' } },
+          { yAxis: 3.0, label: { formatter: '亢奋线', fontSize: 10, color: '#d97706' }, lineStyle: { color: '#d97706' } }
         ]
       }
     }]
@@ -323,27 +298,21 @@ function buildChart(data) {
 
   chartOption.value = {
     animation: false,
-    backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
       axisPointer: {
         type: 'cross',
-        crossStyle: { color: '#71717a', width: 0.5 },
-        lineStyle: { color: '#4b5563', width: 0.5, type: 'dashed' }
+        crossStyle: { color: '#86909c', width: 0.5 },
+        lineStyle: { color: '#d0d5dd', width: 0.5, type: 'dashed' }
       },
-      backgroundColor: 'rgba(30,34,40,0.95)',
-      borderColor: 'rgba(255,255,255,0.18)',
-      borderWidth: 1,
       padding: [8, 12],
-      textStyle: { fontSize: 12, color: '#e8eaed' },
-      extraCssText: 'border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.3);',
       formatter: (params) => {
         if (!params || params.length === 0) return ''
         let html = `<div style="margin-bottom:4px;font-weight:600">${params[0].axisValue}</div>`
         for (const p of params) {
           if (p.seriesType === 'candlestick') {
             const d = p.data
-            const color = d[1] >= d[0] ? '#f87171' : '#34d399'
+            const color = d[1] >= d[0] ? CHART_UP : CHART_DOWN
             html += `<div style="color:${color}">开盘 ${d[0]} 收盘 ${d[1]}</div>`
             html += `<div style="color:${color}">最高 ${d[3]} 最低 ${d[2]}</div>`
           } else if (p.seriesName !== '成交量' && p.value !== '-') {
@@ -357,7 +326,6 @@ function buildChart(data) {
       data: ['K线', 'MA5', 'MA10', 'MA20', 'MA60'],
       top: 4,
       right: 20,
-      textStyle: { fontSize: 12, color: '#a1a1aa' },
       itemWidth: 14, itemHeight: 8, itemGap: 16
     },
     grid: [
@@ -368,89 +336,71 @@ function buildChart(data) {
       {
         type: 'category', data: dates, gridIndex: 0,
         axisLabel: {
-          fontSize: 10, color: '#71717a',
           formatter: (val) => val.length > 8 ? val.slice(5) : val
         },
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.18)' } },
-        axisTick: { show: false },
         splitLine: { show: false },
         boundaryGap: true
       },
       {
         type: 'category', data: dates, gridIndex: 1,
         axisLabel: { show: false },
-        axisLine: { lineStyle: { color: 'rgba(255,255,255,0.18)' } },
-        axisTick: { show: false },
         boundaryGap: true
       }
     ],
     yAxis: [
-      {
-        scale: true, gridIndex: 0,
-        splitLine: { lineStyle: { color: 'rgba(255,255,255,0.10)', type: 'dashed' } },
-        axisLabel: { fontSize: 10, color: '#71717a' },
-        axisLine: { show: false },
-        axisTick: { show: false }
-      },
-      {
-        scale: true, gridIndex: 1,
-        splitLine: { show: false },
-        axisLabel: { show: false },
-        axisLine: { show: false },
-        axisTick: { show: false }
-      }
+      { scale: true, gridIndex: 0 },
+      { scale: true, gridIndex: 1, splitLine: { show: false }, axisLabel: { show: false } }
     ],
     dataZoom: [
       {
         type: 'inside', xAxisIndex: [0, 1], start: 0, end: 100,
         borderColor: 'transparent',
-        backgroundColor: 'rgba(139,92,246,0.03)',
-        fillerColor: 'rgba(139,92,246,0.06)',
-        handleStyle: { color: '#8b5cf6', borderColor: '#8b5cf6' }
+        backgroundColor: 'rgba(59,130,246,0.03)',
+        fillerColor: 'rgba(59,130,246,0.06)'
       },
       {
         type: 'slider', xAxisIndex: [0, 1], start: 0, end: 100,
         top: '95%', height: 18,
-        borderColor: 'rgba(255,255,255,0.18)',
-        backgroundColor: '#1e2228',
-        fillerColor: 'rgba(139,92,246,0.08)',
-        handleStyle: { color: '#16181d', borderColor: '#8b5cf6', borderWidth: 1 },
-        textStyle: { fontSize: 10, color: '#71717a' },
-        dataBackground: { lineStyle: { color: 'rgba(255,255,255,0.18)' }, areaStyle: { color: 'rgba(255,255,255,0.10)' } }
+        borderColor: '#e5e7eb',
+        backgroundColor: '#fafafa',
+        fillerColor: 'rgba(59,130,246,0.08)',
+        handleStyle: { color: '#ffffff', borderColor: CHART_ACCENT, borderWidth: 1 },
+        textStyle: { fontSize: 10 },
+        dataBackground: { lineStyle: { color: '#d0d5dd' }, areaStyle: { color: '#f5f6f8' } }
       }
     ],
     series: [
       {
         name: 'K线', type: 'candlestick', data: ohlc, xAxisIndex: 0, yAxisIndex: 0,
         itemStyle: {
-          color: '#f87171', color0: '#34d399',
-          borderColor: '#f87171', borderColor0: '#34d399',
+          color: CHART_UP, color0: CHART_DOWN,
+          borderColor: CHART_UP, borderColor0: CHART_DOWN,
           borderWidth: 1
         },
         barWidth: '60%'
       },
       {
         name: 'MA5', type: 'line', data: ma5,
-        smooth: true, lineStyle: { width: 1.2, color: '#fbbf24' },
-        itemStyle: { color: '#fbbf24' },
+        smooth: true, lineStyle: { width: 1.2, color: '#d97706' },
+        itemStyle: { color: '#d97706' },
         symbol: 'none', xAxisIndex: 0, yAxisIndex: 0
       },
       {
         name: 'MA10', type: 'line', data: ma10,
-        smooth: true, lineStyle: { width: 1.2, color: '#60a5fa' },
-        itemStyle: { color: '#60a5fa' },
+        smooth: true, lineStyle: { width: 1.2, color: CHART_ACCENT },
+        itemStyle: { color: CHART_ACCENT },
         symbol: 'none', xAxisIndex: 0, yAxisIndex: 0
       },
       {
         name: 'MA20', type: 'line', data: ma20,
-        smooth: true, lineStyle: { width: 1.2, color: '#a78bfa' },
-        itemStyle: { color: '#a78bfa' },
+        smooth: true, lineStyle: { width: 1.2, color: '#7c5cfc' },
+        itemStyle: { color: '#7c5cfc' },
         symbol: 'none', xAxisIndex: 0, yAxisIndex: 0
       },
       {
         name: 'MA60', type: 'line', data: ma60,
-        smooth: true, lineStyle: { width: 1.2, color: '#f472b6' },
-        itemStyle: { color: '#f472b6' },
+        smooth: true, lineStyle: { width: 1.2, color: '#db2777' },
+        itemStyle: { color: '#db2777' },
         symbol: 'none', xAxisIndex: 0, yAxisIndex: 0
       },
       {
@@ -459,7 +409,7 @@ function buildChart(data) {
         itemStyle: {
           color: (params) => {
             const idx = params.dataIndex
-            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(248,113,113,0.5)' : 'rgba(52,211,153,0.5)'
+            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(240,68,56,0.5)' : 'rgba(18,183,106,0.5)'
           },
           borderRadius: [1, 1, 0, 0]
         }
@@ -487,94 +437,90 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.market-data { display: flex; flex-direction: column; gap: 16px; }
+.market-data { display: flex; flex-direction: column; gap: 20px; }
 
-/* ===== 主模块：股票 + K线 ===== */
-.main-module { border-radius: 12px; }
-.main-module :deep(.el-card__body) { padding: 0; }
-.main-module-inner { display: flex; min-height: 480px; }
+/* ===== 股票列表 + K线 ===== */
+.kline-section { display: flex; min-height: 480px; }
 
-/* 左侧股票列表 */
 .stock-sidebar {
   width: 220px; flex-shrink: 0;
-  border-right: 1px solid rgba(255,255,255,0.08);
+  border-right: 1px solid var(--line);
   display: flex; flex-direction: column;
 }
 .sidebar-header {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,0.08);
+  padding: 0 16px 10px;
 }
-.sidebar-title { font-size: 13px; font-weight: 600; color: #f5f6f7; }
-.stock-list { flex: 1; overflow-y: auto; padding: 8px; }
+.stock-list { flex: 1; overflow-y: auto; padding: 4px 8px 8px; }
 .stock-item {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 12px; border-radius: 8px; cursor: pointer;
   transition: background 0.15s;
   margin-bottom: 2px;
 }
-.stock-item:hover { background: #262a32; }
-.stock-item.active { background: rgba(139,92,246,0.08); }
-.stock-item.active .stock-name { color: #8b5cf6; }
+.stock-item:hover { background: var(--surface-2); }
+.stock-item.active { background: var(--accent-soft); }
+.stock-item.active .stock-name { color: var(--accent); }
 .stock-info { display: flex; flex-direction: column; gap: 2px; }
-.stock-name { font-size: 14px; font-weight: 500; color: #f5f6f7; }
-.stock-code { font-size: 12px; color: #71717a; }
+.stock-name { font-size: 14px; font-weight: 500; color: var(--text); }
+.stock-code { font-size: 12px; color: var(--text-3); }
 .sync-btn { opacity: 0; transition: opacity 0.15s; }
 .stock-item:hover .sync-btn { opacity: 1; }
 
-/* 右侧K线区 */
 .chart-area { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .chart-header {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 20px; border-bottom: 1px solid rgba(255,255,255,0.08);
+  padding: 0 20px 10px;
 }
-.chart-title { font-size: 15px; font-weight: 600; color: #f5f6f7; }
-.chart-code { font-size: 13px; font-weight: 400; color: #71717a; margin-left: 6px; }
-.chart-container { flex: 1; padding: 12px 16px; min-height: 420px; }
+.chart-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.chart-code { font-size: 13px; font-weight: 400; color: var(--text-3); margin-left: 6px; }
+.chart-container { flex: 1; min-height: 420px; }
 .chart { width: 100%; height: 100%; }
 
-/* ===== 下方信息行 ===== */
-.info-row { display: flex; gap: 16px; }
-.info-card { flex: 1; min-width: 0; border-radius: 12px; }
-.card-header { display: flex; align-items: center; justify-content: space-between; }
-.card-title-group { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; color: #f5f6f7; }
-.card-icon { font-size: 15px; }
+/* ===== 情绪 / 快讯 ===== */
+.info-row { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; padding-top: 4px; }
+.info-col { min-width: 0; }
+.info-col + .info-col { border-left: 1px solid var(--line); padding-left: 32px; }
 
-/* 情绪面板 */
 .sentiment-content { padding: 4px 0; }
-.sentiment-date { font-size: 12px; color: #71717a; margin-bottom: 12px; }
+.sentiment-date { font-size: 12px; color: var(--text-3); margin-bottom: 12px; }
 .sentiment-stats { display: flex; gap: 24px; margin-bottom: 16px; }
 .stat-item { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.stat-label { font-size: 12px; color: #71717a; }
+.stat-label { font-size: 12px; color: var(--text-3); }
 .stat-value { font-size: 22px; font-weight: 700; }
-.stat-item.up .stat-value { color: #f87171; }
-.stat-item.down .stat-value { color: #34d399; }
-.stat-item.flat .stat-value { color: #71717a; }
+.stat-item.up .stat-value { color: var(--up); }
+.stat-item.down .stat-value { color: var(--down); }
+.stat-item.flat .stat-value { color: var(--text-3); }
 .sentiment-level { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
-.ratio-text { font-size: 13px; color: #a1a1aa; }
-.sentiment-warning { font-size: 13px; padding: 4px 10px; border-radius: 6px; margin-top: 6px; }
-.sentiment-warning.panic { background: rgba(248,113,113,0.1); color: #f87171; }
-.sentiment-warning.euphoric { background: rgba(251,191,36,0.1); color: #fbbf24; }
-.sentiment-trend { margin-top: 12px; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 10px; }
-.trend-title { font-size: 12px; color: #71717a; margin-bottom: 6px; font-weight: 500; }
+.ratio-text { font-size: 13px; color: var(--text-2); }
+.sentiment-warning { font-size: 13px; padding: 4px 10px; border-radius: 6px; margin-top: 6px; display: inline-block; }
+.sentiment-warning.panic { background: rgba(217, 45, 32, 0.08); color: var(--danger); }
+.sentiment-warning.euphoric { background: rgba(217, 119, 6, 0.1); color: var(--warning); }
+.sentiment-trend { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.trend-title { font-size: 12px; color: var(--text-3); margin-bottom: 6px; font-weight: 500; }
 .sentiment-chart { width: 100%; height: 160px; }
 
-/* 财联社 */
 .cls-list { max-height: 320px; overflow-y: auto; }
-.cls-item { padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,0.08); font-size: 13px; line-height: 1.6; }
+.cls-item { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.6; display: flex; align-items: baseline; }
 .cls-item:last-child { border-bottom: none; }
-.cls-item.important { background: rgba(251,191,36,0.06); margin: 0 -18px; padding: 9px 18px; border-radius: 4px; }
-.cls-badge { display: inline-block; font-size: 11px; color: #fbbf24; background: rgba(251,191,36,0.12); padding: 1px 6px; border-radius: 3px; margin-right: 6px; font-weight: 600; }
-.cls-time { font-size: 11px; color: #71717a; margin-right: 8px; white-space: nowrap; }
-.cls-content { color: #c9cdd4; }
-.cls-loading { text-align: center; color: #71717a; font-size: 13px; padding: 16px; }
+.cls-item.important { border-left: 3px solid var(--warning); padding-left: 10px; background: rgba(217, 119, 6, 0.04); }
+.cls-badge {
+  display: inline-block; font-size: 11px; color: var(--warning);
+  background: rgba(217, 119, 6, 0.1);
+  padding: 1px 6px; border-radius: 3px; margin-right: 6px; font-weight: 600;
+}
+.cls-time { font-size: 11px; color: var(--text-3); margin-right: 8px; white-space: nowrap; }
+.cls-content { color: var(--text-2); }
+.cls-loading { text-align: center; color: var(--text-3); font-size: 13px; padding: 16px; }
 
 /* ===== 响应式 ===== */
 @media (max-width: 1024px) {
-  .info-row { flex-direction: column; }
+  .info-row { grid-template-columns: 1fr; gap: 20px; }
+  .info-col + .info-col { border-left: none; padding-left: 0; border-top: 1px solid var(--line); padding-top: 20px; }
 }
 @media (max-width: 768px) {
-  .main-module-inner { flex-direction: column; }
-  .stock-sidebar { width: 100%; border-right: none; border-bottom: 1px solid rgba(255,255,255,0.08); }
+  .kline-section { flex-direction: column; }
+  .stock-sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--line); }
   .stock-list { max-height: 160px; }
   .chart-container { min-height: 320px; }
 }

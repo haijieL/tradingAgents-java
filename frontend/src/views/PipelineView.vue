@@ -1,44 +1,48 @@
 <template>
   <div class="pipeline-view">
-    <div class="pipeline-header">
-      <h2 class="page-title">分析流水线编排</h2>
+    <div class="section-head">
+      <h3 class="section-title">分析流水线编排</h3>
       <div class="header-actions">
         <el-button size="default" @click="loadNodes">刷新</el-button>
         <el-button type="primary" size="default" @click="openCreate">新增节点</el-button>
       </div>
     </div>
 
-    <!-- 流水线可视化 -->
-    <div class="pipeline-stages">
-      <div v-for="(stage, idx) in stages" :key="idx" class="stage-block">
-        <div class="stage-label">
+    <!-- 阶段流 -->
+    <div class="pipeline-flow">
+      <div v-for="(stage, idx) in stages" :key="idx" class="stage-row">
+        <div class="stage-rail">
           <span class="stage-num">{{ idx + 1 }}</span>
-          <span class="stage-type" v-if="stage[0].stageType === 'DEBATE'">辩论 ×{{ stage[0].debateRounds || 2 }}轮</span>
-          <span class="stage-type" v-else>{{ stage.length > 1 ? '并行' : '串行' }}</span>
+          <span v-if="idx < stages.length - 1" class="stage-line"></span>
         </div>
-        <div class="stage-nodes" :class="{ parallel: stage.length > 1 }">
-          <div v-for="node in stage" :key="node.id"
-               class="node-card" :class="{ disabled: !node.enabled }">
-            <div class="node-top">
-              <span class="node-name">{{ node.displayName }}</span>
-              <el-switch v-model="node.enabled" size="small" @change="toggleNode(node)" />
-            </div>
-            <div class="node-meta">
-              <el-tag size="small" :type="contextTagType(node.contextType)" effect="plain">
-                {{ contextLabel(node.contextType) }}
-              </el-tag>
-              <span class="node-key">{{ node.nodeKey }}</span>
-            </div>
-            <div class="node-actions">
-              <el-button size="small" text type="primary" @click="openEdit(node)">编辑</el-button>
-              <el-button size="small" text type="warning" @click="moveNode(node, -1)" :disabled="idx === 0">上移</el-button>
-              <el-button size="small" text type="warning" @click="moveNode(node, 1)" :disabled="idx === stages.length - 1">下移</el-button>
-              <el-button size="small" text type="danger" @click="deleteNode(node)">删除</el-button>
-            </div>
+        <div class="stage-body">
+          <div class="stage-meta">
+            <span v-if="stage[0].stageType === 'DEBATE'" class="stage-type">辩论 ×{{ stage[0].debateRounds || 2 }}轮</span>
+            <span v-else class="stage-type">{{ stage.length > 1 ? `并行 ${stage.length} 个节点` : '串行' }}</span>
+          </div>
+          <div class="node-chips">
+            <el-dropdown v-for="node in stage" :key="node.id" trigger="click"
+                         @command="(cmd) => onNodeCommand(cmd, node, idx)">
+              <div class="node-chip" :class="{ disabled: !node.enabled }">
+                <span class="ctx-dot" :class="contextClass(node.contextType)"></span>
+                <span class="chip-name">{{ node.displayName }}</span>
+                <span class="chip-ctx">{{ contextLabel(node.contextType) }}</span>
+                <el-icon class="chip-more"><MoreFilled /></el-icon>
+              </div>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                  <el-dropdown-item command="toggle">{{ node.enabled ? '停用' : '启用' }}</el-dropdown-item>
+                  <el-dropdown-item command="up" :disabled="idx === 0">上移</el-dropdown-item>
+                  <el-dropdown-item command="down" :disabled="idx === stages.length - 1">下移</el-dropdown-item>
+                  <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </div>
-        <div v-if="idx < stages.length - 1" class="stage-arrow">↓</div>
       </div>
+      <el-empty v-if="stages.length === 0" description="暂无节点" :image-size="60" />
     </div>
 
     <!-- 编辑/新建对话框 -->
@@ -98,6 +102,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { MoreFilled } from '@element-plus/icons-vue'
 
 const nodes = ref([])
 const providers = ref([])
@@ -127,12 +132,21 @@ function contextLabel(type) {
   return map[type] || type
 }
 
-function contextTagType(type) {
-  if (type.startsWith('ANALYST')) return 'primary'
-  if (type === 'DECISION') return 'success'
-  if (type === 'TRADER') return 'warning'
-  if (type === 'RISK') return 'danger'
-  return 'info'
+function contextClass(type) {
+  if (type.startsWith('ANALYST')) return 'ctx-analyst'
+  if (type === 'DEBATE') return 'ctx-debate'
+  if (type === 'DECISION') return 'ctx-decision'
+  if (type === 'TRADER') return 'ctx-trader'
+  if (type === 'RISK') return 'ctx-risk'
+  return 'ctx-custom'
+}
+
+async function onNodeCommand(cmd, node, stageIdx) {
+  if (cmd === 'edit') openEdit(node)
+  else if (cmd === 'toggle') await toggleNode(node)
+  else if (cmd === 'up') await moveNode(node, -1)
+  else if (cmd === 'down') await moveNode(node, 1)
+  else if (cmd === 'delete') await deleteNode(node)
 }
 
 async function loadNodes() {
@@ -197,6 +211,7 @@ async function saveNode() {
 async function toggleNode(node) {
   try {
     await axios.put(`/api/pipeline/${node.id}/toggle`)
+    await loadNodes()
   } catch (e) { ElMessage.error('操作失败') }
 }
 
@@ -222,36 +237,44 @@ onMounted(() => { loadNodes(); loadProviders() })
 
 <style scoped>
 .pipeline-view { display: flex; flex-direction: column; gap: 20px; }
-.pipeline-header { display: flex; justify-content: space-between; align-items: center; }
-.page-title { font-size: 18px; font-weight: 700; color: #f5f6f7; }
 .header-actions { display: flex; gap: 8px; }
 
-.pipeline-stages { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.stage-block { width: 100%; max-width: 900px; }
-.stage-label { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pipeline-flow { max-width: 860px; }
+.stage-row { display: flex; gap: 14px; }
+.stage-rail { display: flex; flex-direction: column; align-items: center; width: 26px; flex-shrink: 0; }
 .stage-num {
   width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  background: rgba(139,92,246,0.15); color: #8b5cf6; font-size: 12px; font-weight: 700;
+  background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700;
+  flex-shrink: 0;
 }
-.stage-type { font-size: 12px; color: #71717a; }
+.stage-line { flex: 1; width: 2px; background: var(--line); margin: 4px 0; min-height: 18px; }
 
-.stage-nodes { display: flex; gap: 12px; flex-wrap: wrap; }
-.stage-nodes.parallel { border: 1px dashed rgba(139,92,246,0.3); border-radius: 10px; padding: 12px; }
+.stage-body { flex: 1; min-width: 0; padding-bottom: 22px; }
+.stage-meta { margin-bottom: 8px; }
+.stage-type { font-size: 12px; color: var(--text-3); }
 
-.node-card {
-  flex: 1; min-width: 200px; max-width: 280px;
-  background: #16181d; border: 1px solid rgba(255,255,255,0.10); border-radius: 10px;
-  padding: 14px; transition: border-color 0.2s;
+.node-chips { display: flex; gap: 10px; flex-wrap: wrap; }
+.node-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 0.15s;
 }
-.node-card:hover { border-color: #3f3f46; }
-.node-card.disabled { opacity: 0.45; }
-.node-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.node-name { font-size: 14px; font-weight: 600; color: #f5f6f7; }
-.node-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-.node-key { font-size: 11px; color: #71717a; font-family: monospace; }
-.node-actions { display: flex; gap: 2px; flex-wrap: wrap; }
+.node-chip:hover { border-color: var(--border-strong); }
+.node-chip.disabled { opacity: 0.45; }
+.node-chip.disabled .chip-name { text-decoration: line-through; }
+.ctx-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.ctx-analyst { background: var(--accent); }
+.ctx-debate { background: var(--warning); }
+.ctx-decision { background: var(--success); }
+.ctx-trader { background: #0e7490; }
+.ctx-risk { background: var(--danger); }
+.ctx-custom { background: var(--muted); }
+.chip-name { font-size: 13px; font-weight: 500; color: var(--text); }
+.chip-ctx { font-size: 11px; color: var(--text-3); }
+.chip-more { font-size: 12px; color: var(--text-3); }
 
-.stage-arrow { text-align: center; color: #3f3f46; font-size: 18px; padding: 4px 0; }
-
-.form-hint { font-size: 12px; color: #71717a; margin-left: 12px; }
+.form-hint { font-size: 12px; color: var(--text-3); margin-left: 12px; }
 </style>

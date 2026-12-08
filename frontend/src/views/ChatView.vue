@@ -54,7 +54,7 @@
       <div class="messages-area" ref="messagesRef">
         <div v-if="messages.length === 0 && !loading" class="empty-state">
           <div class="empty-icon">
-            <el-icon :size="48"><ChatDotRound /></el-icon>
+            <el-icon :size="44"><ChatDotRound /></el-icon>
           </div>
           <p class="empty-text">开始和投研顾问聊聊吧</p>
           <p class="empty-hint">可以问它关于持仓、行情、历史决策经验等问题</p>
@@ -77,13 +77,11 @@
         </div>
         <!-- Thinking indicator -->
         <div v-if="thinking" class="message-row assistant">
-          <div class="message-bubble thinking-bubble">
-            <div class="thinking-indicator">
-              <span class="dot"></span>
-              <span class="dot"></span>
-              <span class="dot"></span>
-              <span class="thinking-text">思考中...</span>
-            </div>
+          <div class="thinking-indicator">
+            <span class="dot"></span>
+            <span class="dot"></span>
+            <span class="dot"></span>
+            <span class="thinking-text">思考中...</span>
           </div>
         </div>
       </div>
@@ -249,7 +247,7 @@ async function deleteSession(session) {
   }
 }
 
-// ===== API: Send Message (SSE) =====
+// ===== API: Send Message (SSE: start/delta/done/error) =====
 async function sendMessage() {
   const text = inputText.value.trim()
   if (!text || sending.value) return
@@ -296,6 +294,16 @@ async function sendMessage() {
     let currentEventName = ''
     let messageAdded = false
 
+    const appendChunk = (chunk) => {
+      assistantContent += chunk
+      if (!messageAdded) {
+        messages.value.push(assistantMsg)
+        messageAdded = true
+      }
+      assistantMsg.content = assistantContent
+      scrollToBottom()
+    }
+
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -313,62 +321,21 @@ async function sendMessage() {
 
           if (currentEventName === 'start') {
             thinking.value = true
-          } else if (currentEventName === 'message') {
-            // Stream text chunks
+          } else if (currentEventName === 'delta') {
+            // delta 载荷为 JSON 增量 {"type":"message","content":...}
             thinking.value = false
-            assistantContent += rawData
-            if (!messageAdded) {
-              messages.value.push(assistantMsg)
-              messageAdded = true
-            }
-            assistantMsg.content = assistantContent
-            scrollToBottom()
+            let chunk = rawData
+            try {
+              chunk = JSON.parse(rawData).content || ''
+            } catch { /* 非JSON增量按原文追加 */ }
+            appendChunk(chunk)
           } else if (currentEventName === 'done') {
             thinking.value = false
-            // Refresh session list to update title/time
             loadSessions()
           } else if (currentEventName === 'error') {
+            // error 载荷为裸字符串
             thinking.value = false
-            try {
-              const errData = JSON.parse(rawData)
-              ElMessage.error(errData.message || '回复出错')
-            } catch {
-              ElMessage.error('回复出错')
-            }
-          } else {
-            // Try JSON parse for structured data
-            try {
-              const parsed = JSON.parse(rawData)
-              if (parsed.type === 'start') {
-                thinking.value = true
-              } else if (parsed.type === 'message' || parsed.content) {
-                thinking.value = false
-                const chunk = parsed.content || parsed.data || ''
-                assistantContent += chunk
-                if (!messageAdded) {
-                  messages.value.push(assistantMsg)
-                  messageAdded = true
-                }
-                assistantMsg.content = assistantContent
-                scrollToBottom()
-              } else if (parsed.type === 'done') {
-                thinking.value = false
-                loadSessions()
-              } else if (parsed.type === 'error') {
-                thinking.value = false
-                ElMessage.error(parsed.message || '回复出错')
-              }
-            } catch {
-              // Plain text data chunk
-              thinking.value = false
-              assistantContent += rawData
-              if (!messageAdded) {
-                messages.value.push(assistantMsg)
-                messageAdded = true
-              }
-              assistantMsg.content = assistantContent
-              scrollToBottom()
-            }
+            ElMessage.error(rawData || '回复出错')
           }
           currentEventName = ''
         }
@@ -411,7 +378,7 @@ onUnmounted(() => {
 <style scoped>
 .chat-view {
   display: flex;
-  height: calc(100vh - 54px);
+  height: calc(100vh - 52px);
   margin: -24px -32px;
   position: relative;
 }
@@ -420,8 +387,8 @@ onUnmounted(() => {
 .chat-sidebar {
   width: 260px;
   min-width: 260px;
-  background: #101114;
-  border-right: 1px solid rgba(255,255,255,0.08);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -429,7 +396,7 @@ onUnmounted(() => {
 
 .sidebar-header {
   padding: 16px;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
+  border-bottom: 1px solid var(--line);
 }
 
 .new-chat-btn {
@@ -450,18 +417,18 @@ onUnmounted(() => {
   padding: 12px;
   border-radius: 8px;
   cursor: pointer;
-  transition: background 0.2s, border-color 0.2s;
-  border: 1px solid transparent;
+  transition: background 0.2s;
   margin-bottom: 4px;
+  border-left: 3px solid transparent;
 }
 
 .session-item:hover {
-  background: #16181d;
+  background: var(--surface-2);
 }
 
 .session-item.active {
-  background: rgba(139, 92, 246, 0.06);
-  border-color: rgba(139, 92, 246, 0.3);
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
 }
 
 .session-info {
@@ -472,20 +439,24 @@ onUnmounted(() => {
 .session-title {
   font-size: 13px;
   font-weight: 500;
-  color: #f5f6f7;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.session-item.active .session-title {
+  color: var(--accent);
+}
+
 .session-time {
   font-size: 11px;
-  color: #71717a;
+  color: var(--text-3);
   margin-top: 2px;
 }
 
 .session-delete {
-  color: #71717a;
+  color: var(--text-3);
   font-size: 14px;
   opacity: 0;
   transition: opacity 0.2s, color 0.2s;
@@ -498,12 +469,12 @@ onUnmounted(() => {
 }
 
 .session-delete:hover {
-  color: #f87171;
+  color: var(--danger);
 }
 
 .session-empty {
   text-align: center;
-  color: #71717a;
+  color: var(--text-3);
   font-size: 13px;
   padding: 32px 16px;
 }
@@ -514,7 +485,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: #090a0b;
+  background: var(--bg);
 }
 
 .messages-area {
@@ -523,7 +494,7 @@ onUnmounted(() => {
   padding: 24px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
 }
 
 /* ===== Empty State ===== */
@@ -537,25 +508,27 @@ onUnmounted(() => {
 }
 
 .empty-icon {
-  color: rgba(139, 92, 246, 0.3);
+  color: var(--muted);
   margin-bottom: 8px;
 }
 
 .empty-text {
   font-size: 16px;
   font-weight: 500;
-  color: #a1a1aa;
+  color: var(--text-2);
 }
 
 .empty-hint {
   font-size: 13px;
-  color: #71717a;
+  color: var(--text-3);
 }
 
-/* ===== Message Bubbles ===== */
+/* ===== Message Layout：助手无气泡纯文本，用户主色浅底 ===== */
 .message-row {
   display: flex;
-  max-width: 100%;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
 }
 
 .message-row.user {
@@ -567,143 +540,36 @@ onUnmounted(() => {
 }
 
 .message-bubble {
-  max-width: 72%;
-  padding: 12px 16px;
-  border-radius: 12px;
-  position: relative;
+  max-width: 78%;
 }
 
 .message-row.user .message-bubble {
-  background: rgba(139, 92, 246, 0.12);
-  border: 1px solid rgba(139, 92, 246, 0.2);
-  border-bottom-right-radius: 4px;
+  max-width: 72%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--accent-soft);
 }
 
-.message-row.assistant .message-bubble {
-  background: #14161a;
-  border: 1px solid rgba(255,255,255,0.08);
-  border-bottom-left-radius: 4px;
+.message-row.user .message-content {
+  color: var(--accent-hover);
+  white-space: pre-wrap;
 }
 
-.message-content {
-  font-size: 14px;
-  line-height: 1.7;
-  color: #f5f6f7;
-  word-break: break-word;
+.message-row.assistant .message-content {
+  max-width: 100%;
 }
 
 .message-time {
   font-size: 11px;
-  color: #71717a;
+  color: var(--muted);
   margin-top: 6px;
+}
+
+.message-row.user .message-time {
   text-align: right;
 }
 
-/* ===== Markdown in assistant messages ===== */
-.markdown-body :deep(h1),
-.markdown-body :deep(h2),
-.markdown-body :deep(h3),
-.markdown-body :deep(h4) {
-  margin: 12px 0 8px;
-  color: #f5f6f7;
-  font-weight: 600;
-}
-
-.markdown-body :deep(h1) { font-size: 18px; }
-.markdown-body :deep(h2) { font-size: 16px; }
-.markdown-body :deep(h3) { font-size: 15px; }
-
-.markdown-body :deep(p) {
-  margin: 6px 0;
-}
-
-.markdown-body :deep(ul),
-.markdown-body :deep(ol) {
-  padding-left: 20px;
-  margin: 6px 0;
-}
-
-.markdown-body :deep(li) {
-  margin: 3px 0;
-}
-
-.markdown-body :deep(code) {
-  background: #16181d;
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-size: 13px;
-  color: #8b5cf6;
-}
-
-.markdown-body :deep(pre) {
-  background: #16181d;
-  border: 1px solid rgba(255,255,255,0.08);
-  border-radius: 8px;
-  padding: 12px 16px;
-  overflow-x: auto;
-  margin: 8px 0;
-}
-
-.markdown-body :deep(pre code) {
-  background: none;
-  padding: 0;
-  color: #c9cdd4;
-}
-
-.markdown-body :deep(table) {
-  border-collapse: collapse;
-  width: 100%;
-  margin: 8px 0;
-}
-
-.markdown-body :deep(th),
-.markdown-body :deep(td) {
-  border: 1px solid rgba(255,255,255,0.10);
-  padding: 6px 10px;
-  font-size: 13px;
-}
-
-.markdown-body :deep(th) {
-  background: #16181d;
-  font-weight: 600;
-  color: #a1a1aa;
-}
-
-.markdown-body :deep(blockquote) {
-  border-left: 3px solid #8b5cf6;
-  margin: 8px 0;
-  padding: 4px 12px;
-  color: #a1a1aa;
-  background: rgba(139, 92, 246, 0.04);
-  border-radius: 0 6px 6px 0;
-}
-
-.markdown-body :deep(a) {
-  color: #8b5cf6;
-  text-decoration: none;
-}
-
-.markdown-body :deep(a:hover) {
-  text-decoration: underline;
-}
-
-.markdown-body :deep(strong) {
-  color: #f5f6f7;
-}
-
-.markdown-body :deep(hr) {
-  border: none;
-  border-top: 1px solid rgba(255,255,255,0.08);
-  margin: 12px 0;
-}
-
 /* ===== Thinking Indicator ===== */
-.thinking-bubble {
-  background: #14161a;
-  border: 1px solid rgba(255,255,255,0.08);
-  border-bottom-left-radius: 4px;
-}
-
 .thinking-indicator {
   display: flex;
   align-items: center;
@@ -715,7 +581,7 @@ onUnmounted(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #8b5cf6;
+  background: var(--muted);
   animation: dot-bounce 1.4s ease-in-out infinite;
 }
 
@@ -740,21 +606,23 @@ onUnmounted(() => {
 
 .thinking-text {
   font-size: 13px;
-  color: #a1a1aa;
+  color: var(--text-3);
   margin-left: 6px;
 }
 
 /* ===== Input Area ===== */
 .input-area {
   padding: 16px 24px;
-  border-top: 1px solid rgba(255,255,255,0.08);
-  background: #101114;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .input-row {
   display: flex;
   gap: 12px;
   align-items: flex-end;
+  max-width: 860px;
+  margin: 0 auto;
 }
 
 .input-row :deep(.el-textarea) {
@@ -771,34 +639,26 @@ onUnmounted(() => {
 /* ===== Sidebar Toggle (Mobile) ===== */
 .sidebar-toggle {
   position: fixed;
-  top: 64px;
+  top: 60px;
   left: 12px;
   z-index: 100;
-  background: #16181d;
-  border-color: rgba(255,255,255,0.16);
-  color: #8b5cf6;
-}
-
-.sidebar-toggle:hover {
-  background: rgba(255,255,255,0.10);
-  border-color: #8b5cf6;
 }
 
 .sidebar-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(16, 24, 40, 0.4);
   z-index: 49;
 }
 
 /* ===== Mobile sidebar ===== */
 .chat-sidebar.is-mobile {
   position: fixed;
-  top: 54px;
+  top: 52px;
   left: 0;
   bottom: 0;
   z-index: 50;
-  box-shadow: 4px 0 16px rgba(0, 0, 0, 0.3);
+  box-shadow: 4px 0 16px rgba(16, 24, 40, 0.12);
 }
 
 .sidebar-slide-enter-active,
@@ -809,28 +669,6 @@ onUnmounted(() => {
 .sidebar-slide-enter-from,
 .sidebar-slide-leave-to {
   transform: translateX(-100%);
-}
-
-/* ===== Scrollbar ===== */
-.messages-area::-webkit-scrollbar,
-.session-list::-webkit-scrollbar {
-  width: 5px;
-}
-
-.messages-area::-webkit-scrollbar-thumb,
-.session-list::-webkit-scrollbar-thumb {
-  background: #3f3f46;
-  border-radius: 3px;
-}
-
-.messages-area::-webkit-scrollbar-thumb:hover,
-.session-list::-webkit-scrollbar-thumb:hover {
-  background: #71717a;
-}
-
-.messages-area::-webkit-scrollbar-track,
-.session-list::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 /* ===== Responsive ===== */
@@ -851,14 +689,12 @@ onUnmounted(() => {
     max-width: 88%;
   }
 
+  .message-row.user .message-bubble {
+    max-width: 85%;
+  }
+
   .send-btn {
     min-width: 64px;
-  }
-}
-
-@media (max-width: 1024px) and (min-width: 769px) {
-  .chat-view {
-    margin: -16px;
   }
 }
 </style>

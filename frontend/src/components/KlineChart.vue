@@ -1,6 +1,6 @@
 <template>
   <div class="kline-chart">
-    <v-chart :option="chartOption" autoresize class="chart" />
+    <v-chart :option="chartOption" autoresize theme="app-light" class="chart" />
   </div>
 </template>
 
@@ -15,6 +15,9 @@ import {
 } from 'echarts/components'
 import VChart from 'vue-echarts'
 import axios from 'axios'
+import { registerAppTheme, CHART_UP, CHART_DOWN, CHART_ACCENT } from '../utils/chartTheme'
+
+registerAppTheme()
 
 use([
   CanvasRenderer, CandlestickChart, BarChart, LineChart,
@@ -49,26 +52,34 @@ function buildChart(data) {
 
   chartOption.value = {
     animation: false,
-    backgroundColor: 'transparent',
     tooltip: {
       trigger: 'axis',
       axisPointer: {
         type: 'cross',
-        crossStyle: { color: '#909399', width: 0.5 },
-        lineStyle: { color: '#c0c4cc', width: 0.5, type: 'dashed' }
+        crossStyle: { color: '#86909c', width: 0.5 },
+        lineStyle: { color: '#d0d5dd', width: 0.5, type: 'dashed' }
       },
-      backgroundColor: 'rgba(255,255,255,0.96)',
-      borderColor: '#e4e7ed',
-      borderWidth: 1,
       padding: [8, 12],
-      textStyle: { fontSize: 12, color: '#303133' },
-      extraCssText: 'border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,0.08);'
+      formatter: (params) => {
+        if (!params || params.length === 0) return ''
+        let html = `<div style="margin-bottom:4px;font-weight:600">${params[0].axisValue}</div>`
+        for (const p of params) {
+          if (p.seriesType === 'candlestick') {
+            const d = p.data
+            const color = d[1] >= d[0] ? CHART_UP : CHART_DOWN
+            html += `<div style="color:${color}">开盘 ${d[0]} 收盘 ${d[1]}</div>`
+            html += `<div style="color:${color}">最高 ${d[3]} 最低 ${d[2]}</div>`
+          } else if (p.seriesName !== '成交量' && p.value !== '-') {
+            html += `<div>${p.marker} ${p.seriesName}: ${p.value}</div>`
+          }
+        }
+        return html
+      }
     },
     legend: {
       data: ['K线', 'MA5', 'MA10', 'MA20'],
       top: 4,
       right: 20,
-      textStyle: { fontSize: 11, color: '#909399' },
       itemWidth: 14, itemHeight: 8, itemGap: 16
     },
     grid: [
@@ -79,83 +90,65 @@ function buildChart(data) {
       {
         type: 'category', data: dates, gridIndex: 0,
         axisLabel: {
-          fontSize: 10, color: '#909399',
           formatter: (val) => val.length > 8 ? val.slice(5) : val
         },
-        axisLine: { lineStyle: { color: '#e4e7ed' } },
-        axisTick: { show: false },
         splitLine: { show: false },
         boundaryGap: true
       },
       {
         type: 'category', data: dates, gridIndex: 1,
         axisLabel: { show: false },
-        axisLine: { lineStyle: { color: '#e4e7ed' } },
-        axisTick: { show: false },
         boundaryGap: true
       }
     ],
     yAxis: [
-      {
-        scale: true, gridIndex: 0,
-        splitLine: { lineStyle: { color: '#f5f5f5', type: 'dashed' } },
-        axisLabel: { fontSize: 10, color: '#909399' },
-        axisLine: { show: false },
-        axisTick: { show: false }
-      },
-      {
-        scale: true, gridIndex: 1,
-        splitLine: { show: false },
-        axisLabel: { show: false },
-        axisLine: { show: false },
-        axisTick: { show: false }
-      }
+      { scale: true, gridIndex: 0 },
+      { scale: true, gridIndex: 1, splitLine: { show: false }, axisLabel: { show: false } }
     ],
     dataZoom: [
       {
         type: 'inside', xAxisIndex: [0, 1], start: 50, end: 100,
         borderColor: 'transparent',
-        backgroundColor: 'rgba(64,158,255,0.05)',
-        fillerColor: 'rgba(64,158,255,0.08)',
-        handleStyle: { color: '#409eff', borderColor: '#409eff' }
+        backgroundColor: 'rgba(59,130,246,0.03)',
+        fillerColor: 'rgba(59,130,246,0.06)'
       },
       {
         type: 'slider', xAxisIndex: [0, 1], start: 50, end: 100,
         top: '95%', height: 18,
-        borderColor: '#e4e7ed',
+        borderColor: '#e5e7eb',
         backgroundColor: '#fafafa',
-        fillerColor: 'rgba(64,158,255,0.1)',
-        handleStyle: { color: '#fff', borderColor: '#409eff', borderWidth: 1 },
-        textStyle: { fontSize: 10, color: '#909399' },
-        dataBackground: { lineStyle: { color: '#dcdfe6' }, areaStyle: { color: '#f5f7fa' } }
+        fillerColor: 'rgba(59,130,246,0.08)',
+        handleStyle: { color: '#ffffff', borderColor: CHART_ACCENT, borderWidth: 1 },
+        textStyle: { fontSize: 10 },
+        dataBackground: { lineStyle: { color: '#d0d5dd' }, areaStyle: { color: '#f5f6f8' } }
       }
     ],
     series: [
       {
         name: 'K线', type: 'candlestick', data: ohlc, xAxisIndex: 0, yAxisIndex: 0,
         itemStyle: {
-          color: '#ef5350', color0: '#26a69a',
-          borderColor: '#ef5350', borderColor0: '#26a69a',
+          color: CHART_UP, color0: CHART_DOWN,
+          borderColor: CHART_UP, borderColor0: CHART_DOWN,
           borderWidth: 1
         },
         barWidth: '60%'
       },
       {
         name: 'MA5', type: 'line', data: ma5,
-        smooth: true, lineStyle: { width: 1.2, color: '#f5a623' },
-        itemStyle: { color: '#f5a623' },
+        smooth: true, lineStyle: { width: 1.2, color: '#d97706' },
+        itemStyle: { color: '#d97706' },
         symbol: 'none', xAxisIndex: 0, yAxisIndex: 0
       },
       {
         name: 'MA10', type: 'line', data: ma10,
-        smooth: true, lineStyle: { width: 1.2, color: '#409eff' },
-        itemStyle: { color: '#409eff' },
+        smooth: true, lineStyle: { width: 1.2, color: CHART_ACCENT },
+        itemStyle: { color: CHART_ACCENT },
         symbol: 'none', xAxisIndex: 0, yAxisIndex: 0
       },
       {
         name: 'MA20', type: 'line', data: ma20,
-        smooth: true, lineStyle: { width: 1.2, color: '#9b59b6' },
-        itemStyle: { color: '#9b59b6' },
+        smooth: true, lineStyle: { width: 1.2, color: '#7c5cfc' },
+        itemStyle: { color: '#7c5cfc' },
         symbol: 'none', xAxisIndex: 0, yAxisIndex: 0
       },
       {
@@ -164,7 +157,7 @@ function buildChart(data) {
         itemStyle: {
           color: (params) => {
             const idx = params.dataIndex
-            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(239,83,80,0.6)' : 'rgba(38,166,154,0.6)'
+            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(240,68,56,0.5)' : 'rgba(18,183,106,0.5)'
           },
           borderRadius: [1, 1, 0, 0]
         }

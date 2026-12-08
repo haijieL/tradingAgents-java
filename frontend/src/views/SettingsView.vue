@@ -1,76 +1,81 @@
 <template>
   <div class="settings-view">
-    <!-- 模型源管理 -->
-    <el-card shadow="hover">
-      <template #header>
-        <div class="card-header">
-          <span>模型源管理</span>
+    <!-- 左锚点目录 -->
+    <aside class="settings-nav">
+      <button v-for="s in sections" :key="s.key"
+              :class="{ active: activeSection === s.key }"
+              @click="scrollToSection(s.key)">{{ s.label }}</button>
+    </aside>
+
+    <!-- 右分节内容 -->
+    <div class="settings-body">
+      <section id="settings-providers" class="settings-section">
+        <div class="section-head">
+          <h3 class="section-title">模型源管理</h3>
           <el-button type="primary" size="default" @click="openProviderDialog(null)">新增模型源</el-button>
         </div>
-      </template>
-      <el-table :data="providers" size="default" border stripe>
-        <el-table-column label="名称" prop="name" width="140" />
-        <el-table-column label="类型" width="100">
-          <template #default="{ row }">
-            <el-tag type="primary" size="default">API</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="Base URL" prop="baseUrl" min-width="200" show-overflow-tooltip />
-        <el-table-column label="API Key 环境变量" prop="apiKeyEnvVar" width="180" show-overflow-tooltip />
-        <el-table-column label="默认模型" prop="modelName" width="160" show-overflow-tooltip />
-        <el-table-column label="操作" width="180" fixed="right">
-          <template #default="{ row }">
-            <el-button size="default" link type="primary" @click="openProviderDialog(row)">编辑</el-button>
-            <el-button size="default" link type="primary" @click="duplicateProvider(row)">复制</el-button>
-            <el-button size="default" link type="danger" @click="deleteProvider(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="form-tip" style="margin-top: 8px">
-        此处管理 OpenAI 兼容的 API 模型源
-      </div>
-    </el-card>
+        <el-table :data="providers" size="default">
+          <el-table-column label="名称" prop="name" width="140" />
+          <el-table-column label="类型" width="100">
+            <template #default>
+              <el-tag type="primary" size="default">API</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="Base URL" prop="baseUrl" min-width="200" show-overflow-tooltip />
+          <el-table-column label="API Key 环境变量" prop="apiKeyEnvVar" width="180" show-overflow-tooltip />
+          <el-table-column label="默认模型" prop="modelName" width="160" show-overflow-tooltip />
+          <el-table-column label="操作" width="180" fixed="right">
+            <template #default="{ row }">
+              <el-button size="default" link type="primary" @click="openProviderDialog(row)">编辑</el-button>
+              <el-button size="default" link type="primary" @click="duplicateProvider(row)">复制</el-button>
+              <el-button size="default" link type="danger" @click="deleteProvider(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="form-tip" style="margin-top: 8px">
+          此处管理 OpenAI 兼容的 API 模型源
+        </div>
+      </section>
 
-    <!-- 全局默认 -->
-    <el-card shadow="hover">
-      <template #header><span>全局默认模型</span></template>
-      <el-form label-width="100px" class="settings-form">
-        <el-form-item label="模型源">
-          <el-select v-model="globalDefault.providerId" size="default" @change="onGlobalProviderChange">
-            <el-option v-for="p in providers" :key="p.id" :label="p.name" :value="String(p.id)" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="模型">
-          <el-input v-model="globalDefault.modelName" :placeholder="globalProviderDefaultModel" />
-        </el-form-item>
-      </el-form>
-      <div class="form-tip">流水线中未单独配置模型源的节点将使用此全局默认</div>
-      <div style="margin-top: 12px; text-align: right">
-        <el-button type="primary" size="default" @click="saveGlobalDefault" :loading="saving">保存</el-button>
-      </div>
-    </el-card>
+      <section id="settings-global" class="settings-section">
+        <div class="section-head"><h3 class="section-title">全局默认模型</h3></div>
+        <el-form label-width="100px" class="settings-form">
+          <el-form-item label="模型源">
+            <el-select v-model="globalDefault.providerId" size="default" @change="onGlobalProviderChange">
+              <el-option v-for="p in providers" :key="p.id" :label="p.name" :value="String(p.id)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="模型">
+            <el-input v-model="globalDefault.modelName" :placeholder="globalProviderDefaultModel" />
+          </el-form-item>
+        </el-form>
+        <div class="form-tip">流水线中未单独配置模型源的节点将使用此全局默认</div>
+        <div style="margin-top: 12px">
+          <el-button type="primary" size="default" @click="saveGlobalDefault" :loading="saving">保存</el-button>
+        </div>
+      </section>
 
-    <!-- 投研顾问模型配置 -->
-    <el-card shadow="hover">
-      <template #header><span>投研顾问模型</span></template>
-      <el-form label-width="100px" class="settings-form">
-        <el-form-item label="模型源">
-          <el-select v-model="advisorConfig.providerId" size="default" @change="advisorConfig.modelName = ''">
-            <el-option label="全局默认" value="" />
-            <el-option v-for="p in providers" :key="p.id" :label="p.name" :value="String(p.id)" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="模型">
-          <el-input v-if="advisorConfig.providerId" v-model="advisorConfig.modelName"
-                    :placeholder="advisorProviderDefaultModel" />
-          <span v-else class="use-default">跟随全局默认</span>
-        </el-form-item>
-      </el-form>
-      <div class="form-tip">投研顾问是独立的对话式 AI，不参与分析流水线</div>
-      <div style="margin-top: 12px; text-align: right">
-        <el-button type="primary" size="default" @click="saveAdvisorConfig" :loading="advisorSaving">保存</el-button>
-      </div>
-    </el-card>
+      <section id="settings-advisor" class="settings-section">
+        <div class="section-head"><h3 class="section-title">投研顾问模型</h3></div>
+        <el-form label-width="100px" class="settings-form">
+          <el-form-item label="模型源">
+            <el-select v-model="advisorConfig.providerId" size="default" @change="advisorConfig.modelName = ''">
+              <el-option label="全局默认" value="" />
+              <el-option v-for="p in providers" :key="p.id" :label="p.name" :value="String(p.id)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="模型">
+            <el-input v-if="advisorConfig.providerId" v-model="advisorConfig.modelName"
+                      :placeholder="advisorProviderDefaultModel" />
+            <span v-else class="use-default">跟随全局默认</span>
+          </el-form-item>
+        </el-form>
+        <div class="form-tip">投研顾问是独立的对话式 AI，不参与分析流水线</div>
+        <div style="margin-top: 12px">
+          <el-button type="primary" size="default" @click="saveAdvisorConfig" :loading="advisorSaving">保存</el-button>
+        </div>
+      </section>
+    </div>
 
     <!-- 模型源编辑对话框 -->
     <el-dialog v-model="providerDialog.visible"
@@ -108,6 +113,20 @@
 import { reactive, ref, computed, onMounted } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+
+// ===== 锚点目录 =====
+const sections = [
+  { key: 'providers', label: '模型源' },
+  { key: 'global', label: '全局默认' },
+  { key: 'advisor', label: '投研顾问' }
+]
+const activeSection = ref('providers')
+
+function scrollToSection(key) {
+  activeSection.value = key
+  const el = document.getElementById('settings-' + key)
+  if (el) el.scrollIntoView({ block: 'start' })
+}
 
 // ===== 模型源 =====
 const providers = ref([])
@@ -288,11 +307,38 @@ onMounted(loadAll)
 </script>
 
 <style scoped>
-.settings-view { display: flex; flex-direction: column; gap: 16px; }
-.settings-view :deep(.el-card) { border-radius: 10px; }
-.settings-view :deep(.el-card__header) { font-weight: 600; font-size: 14px; color: #f5f6f7; }
+.settings-view { display: flex; gap: 36px; align-items: flex-start; }
+
+.settings-nav {
+  width: 120px; flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 2px;
+  position: sticky; top: 76px;
+}
+.settings-nav button {
+  appearance: none; border: none; background: transparent; cursor: pointer;
+  text-align: left; font-size: 13px; color: var(--text-3);
+  padding: 8px 12px; border-radius: 6px;
+  border-left: 2px solid transparent;
+}
+.settings-nav button:hover { color: var(--text); background: var(--surface-2); }
+.settings-nav button.active {
+  color: var(--accent); font-weight: 500;
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.settings-body { flex: 1; min-width: 0; }
+.settings-section { padding-bottom: 26px; scroll-margin-top: 76px; }
+.settings-section + .settings-section { border-top: 1px solid var(--line); padding-top: 22px; }
 .settings-form { max-width: 500px; }
-.form-tip { font-size: 12px; color: #71717a; margin-top: 4px; }
-.card-header { display: flex; justify-content: space-between; align-items: center; }
-.use-default { font-size: 12px; color: #71717a; font-style: italic; }
+.form-tip { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+.use-default { font-size: 12px; color: var(--text-3); font-style: italic; }
+
+@media (max-width: 768px) {
+  .settings-view { flex-direction: column; gap: 16px; }
+  .settings-nav {
+    position: static; width: 100%;
+    flex-direction: row; flex-wrap: wrap;
+  }
+}
 </style>

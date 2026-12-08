@@ -1,70 +1,60 @@
 <template>
   <div class="paper-trading">
-    <!-- 账户总览 -->
-    <el-row :gutter="16" class="summary-row">
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">总资产</div>
-          <div class="stat-value">{{ formatMoney(summary.totalAssets) }}</div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">可用资金</div>
-          <div class="stat-value">{{ formatMoney(summary.available) }}</div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">持仓市值</div>
-          <div class="stat-value">{{ formatMoney(summary.totalMarketValue) }}</div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">总盈亏</div>
-          <div class="stat-value" :class="pnlClass(summary.totalPnl)">
-            {{ formatMoney(summary.totalPnl) }} ({{ summary.totalPnlRatio }}%)
-          </div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <!-- 账户摘要行 -->
+    <div class="account-line">
+      <div class="acct-item">
+        <span class="acct-label">总资产</span>
+        <span class="acct-value">¥ {{ formatMoney(summary.totalAssets) }}</span>
+      </div>
+      <div class="acct-item">
+        <span class="acct-label">可用资金</span>
+        <span class="acct-value">¥ {{ formatMoney(summary.available) }}</span>
+      </div>
+      <div class="acct-item">
+        <span class="acct-label">持仓市值</span>
+        <span class="acct-value">¥ {{ formatMoney(summary.totalMarketValue) }}</span>
+      </div>
+      <div class="acct-item">
+        <span class="acct-label">总盈亏</span>
+        <span class="acct-value" :class="pnlClass(summary.totalPnl)">
+          {{ formatMoney(summary.totalPnl) }} ({{ summary.totalPnlRatio }}%)
+        </span>
+      </div>
+    </div>
 
-    <el-row :gutter="16">
+    <div class="trade-grid">
       <!-- 持仓列表 -->
-      <el-col :span="14">
-        <el-card shadow="hover">
-          <template #header><span>当前持仓</span></template>
-          <el-table :data="summary.positions" stripe size="default" empty-text="暂无持仓">
-            <el-table-column prop="stockCode" label="代码" width="80" />
-            <el-table-column prop="quantity" label="持仓量" width="80" />
-            <el-table-column prop="avgCost" label="成本价" width="90" />
-            <el-table-column prop="currentPrice" label="现价" width="90" />
-            <el-table-column label="盈亏" width="120">
-              <template #default="{ row }">
-                <span :class="pnlClass(row.unrealizedPnl)">
-                  {{ formatMoney(row.unrealizedPnl) }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="盈亏比" width="90">
-              <template #default="{ row }">
-                <span :class="pnlClass(row.pnlRatio)">{{ row.pnlRatio }}%</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="80">
-              <template #default="{ row }">
-                <el-button size="default" type="danger" text @click="openSell(row)">卖出</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </el-col>
+      <section class="positions-col">
+        <div class="section-head"><h3 class="section-title">当前持仓</h3></div>
+        <el-table :data="summary.positions" empty-text="暂无持仓">
+          <el-table-column prop="stockCode" label="代码" width="80" />
+          <el-table-column prop="quantity" label="持仓量" width="80" />
+          <el-table-column prop="avgCost" label="成本价" width="90" />
+          <el-table-column prop="currentPrice" label="现价" width="90" />
+          <el-table-column label="盈亏" width="120">
+            <template #default="{ row }">
+              <span :class="pnlClass(row.unrealizedPnl)">
+                {{ formatMoney(row.unrealizedPnl) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="盈亏比" width="90">
+            <template #default="{ row }">
+              <span :class="pnlClass(row.pnlRatio)">{{ row.pnlRatio }}%</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="80">
+            <template #default="{ row }">
+              <el-button size="default" type="danger" text @click="openSell(row)">卖出</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
 
-      <!-- 交易面板 -->
-      <el-col :span="10">
-        <el-card shadow="hover">
-          <template #header><span>快速交易</span></template>
+      <!-- 右列 -->
+      <aside class="side-col">
+        <section>
+          <div class="section-head"><h3 class="section-title">快速交易</h3></div>
           <el-form :model="tradeForm" label-width="70px" size="default">
             <el-form-item label="股票代码">
               <el-input v-model="tradeForm.stockCode" placeholder="600519" />
@@ -92,18 +82,17 @@
               </el-button>
             </el-form-item>
           </el-form>
-        </el-card>
+        </section>
 
-        <!-- 最近交易 -->
-        <el-card shadow="hover" style="margin-top:16px">
-          <template #header><span>最近交易</span></template>
-          <el-table :data="orders.slice(0, 8)" stripe size="default" empty-text="暂无交易">
+        <section>
+          <div class="section-head"><h3 class="section-title">最近交易</h3></div>
+          <el-table :data="orders.slice(0, 8)" empty-text="暂无交易">
             <el-table-column prop="stockCode" label="代码" width="70" />
             <el-table-column label="方向" width="60">
               <template #default="{ row }">
-                <el-tag :type="row.direction === 'BUY' ? 'danger' : 'success'" size="default">
+                <span :class="row.direction === 'BUY' ? 'text-red' : 'text-green'">
                   {{ row.direction === 'BUY' ? '买' : '卖' }}
-                </el-tag>
+                </span>
               </template>
             </el-table-column>
             <el-table-column prop="price" label="价格" width="80" />
@@ -112,9 +101,9 @@
               <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
             </el-table-column>
           </el-table>
-        </el-card>
-      </el-col>
-    </el-row>
+        </section>
+      </aside>
+    </div>
   </div>
 </template>
 
@@ -228,19 +217,28 @@ onMounted(() => { loadAccount(); loadOrders() })
 </script>
 
 <style scoped>
-.summary-row { margin-bottom: 16px; }
-.stat-card { text-align: center; border-radius: 10px; }
-.stat-card :deep(.el-card__body) { padding: 18px 16px; }
-.stat-label { font-size: 13px; color: #71717a; margin-bottom: 6px; font-weight: 500; }
-.stat-value { font-size: 22px; font-weight: 700; color: #f5f6f7; }
-.text-red { color: #f87171; }
-.text-green { color: #34d399; }
+.account-line {
+  display: flex; gap: 40px; flex-wrap: wrap;
+  padding-bottom: 14px; border-bottom: 1px solid var(--line);
+}
+.acct-item { display: flex; flex-direction: column; gap: 2px; }
+.acct-label { font-size: 12px; color: var(--text-3); }
+.acct-value { font-size: 20px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.text-red { color: var(--up); }
+.text-green { color: var(--down); }
 
-:deep(.el-card) { border-radius: 10px; }
-:deep(.el-card__header) { font-weight: 600; font-size: 14px; color: #f5f6f7; }
+.trade-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 32px; margin-top: 18px;
+}
+.side-col { display: flex; flex-direction: column; gap: 24px; }
+.side-col section + section { border-top: 1px solid var(--line); padding-top: 18px; }
 
+@media (max-width: 1024px) {
+  .trade-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 768px) {
-  .summary-row :deep(.el-col) { margin-bottom: 12px; }
-  .stat-value { font-size: 18px; }
+  .account-line { gap: 20px; }
+  .acct-value { font-size: 17px; }
 }
 </style>

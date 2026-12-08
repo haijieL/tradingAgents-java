@@ -1,46 +1,36 @@
 <template>
   <div class="memory-view">
-    <div class="memory-header">
-      <h2 class="page-title">历史经验记忆</h2>
-      <div class="header-actions">
-        <el-input v-model="searchQuery" placeholder="语义搜索经验..." size="default" style="width: 240px"
-                  @keyup.enter="doSearch" clearable />
-        <el-button type="primary" size="default" @click="doSearch">搜索</el-button>
-        <el-button size="default" @click="openAdd">手动添加</el-button>
-        <el-button size="default" @click="loadMemories">刷新</el-button>
-      </div>
-    </div>
-
-    <!-- 统计 -->
-    <div class="stats-row" v-if="stats">
-      <div class="stat-chip">总计 {{ stats.total }} 条</div>
-      <div class="stat-chip">情境记忆 {{ stats.situations }}</div>
-      <div class="stat-chip">反思教训 {{ stats.reflections }}</div>
-    </div>
-
-    <!-- 筛选 -->
-    <div class="filter-row">
-      <el-select v-model="filterStock" placeholder="按股票筛选" clearable size="default" style="width: 160px" @change="loadMemories">
+    <!-- 工具行 -->
+    <div class="toolbar-row">
+      <el-input v-model="searchQuery" placeholder="语义搜索经验..." size="default" style="width: 240px"
+                @keyup.enter="doSearch" clearable />
+      <el-button type="primary" size="default" @click="doSearch">搜索</el-button>
+      <el-select v-model="filterStock" placeholder="按股票筛选" clearable size="default" style="width: 150px" @change="loadMemories">
         <el-option v-for="s in stockList" :key="s.code" :label="s.code" :value="s.code" />
       </el-select>
-      <el-select v-model="filterType" placeholder="按类型筛选" clearable size="default" style="width: 160px" @change="loadMemories">
+      <el-select v-model="filterType" placeholder="按类型筛选" clearable size="default" style="width: 150px" @change="loadMemories">
         <el-option label="情境记忆" value="situation_memory" />
         <el-option label="反思教训" value="reflection_memory" />
       </el-select>
-      <el-button v-if="filterStock" type="danger" size="small" text @click="deleteByStock">
+      <el-button v-if="filterStock" type="danger" size="default" text @click="deleteByStock">
         清空 {{ filterStock }} 全部记忆
       </el-button>
+      <div class="toolbar-spacer"></div>
+      <el-button size="default" @click="openAdd">手动添加</el-button>
     </div>
 
-    <!-- 记忆列表 -->
+    <!-- 统计一行灰字 -->
+    <div class="meta-line" v-if="stats">
+      总计 {{ stats.total }} 条 · 情境记忆 {{ stats.situations }} 条 · 反思教训 {{ stats.reflections }} 条
+    </div>
+
+    <!-- 记忆行列表 -->
     <div class="memory-list">
-      <div v-for="m in memories" :key="m.id" class="memory-card">
-        <div class="memory-meta">
-          <el-tag size="small" :type="getTypeTag(m)" effect="plain">{{ getTypeLabel(m) }}</el-tag>
-          <span class="memory-stock">{{ getStock(m) }}</span>
-          <el-button size="small" text type="danger" @click="deleteMemory(m.id)">删除</el-button>
-        </div>
+      <div v-for="m in memories" :key="m.id" class="memory-row">
+        <el-tag size="small" :type="getTypeTag(m)" effect="plain" class="memory-tag">{{ getTypeLabel(m) }}</el-tag>
+        <span class="memory-stock">{{ getStock(m) }}</span>
         <div class="memory-content">{{ getContent(m) }}</div>
+        <el-button class="row-delete" size="small" text type="danger" @click="deleteMemory(m.id)">删除</el-button>
       </div>
       <el-empty v-if="memories.length === 0" description="暂无记忆数据" :image-size="60" />
     </div>
@@ -169,17 +159,24 @@ onMounted(() => { loadMemories(); loadStats() })
 </script>
 
 <style scoped>
-.memory-view { display: flex; flex-direction: column; gap: 16px; }
-.memory-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-.page-title { font-size: 18px; font-weight: 700; color: #f5f6f7; }
-.header-actions { display: flex; gap: 8px; align-items: center; }
-.stats-row { display: flex; gap: 12px; }
-.stat-chip { font-size: 13px; color: #a1a1aa; background: #16181d; border: 1px solid rgba(255,255,255,0.10); padding: 4px 12px; border-radius: 6px; }
-.filter-row { display: flex; gap: 12px; align-items: center; }
-.memory-list { display: flex; flex-direction: column; gap: 10px; }
-.memory-card { background: #14161a; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 14px 16px; }
-.memory-card:hover { border-color: rgba(255,255,255,0.18); }
-.memory-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.memory-stock { font-size: 12px; color: #71717a; font-family: monospace; }
-.memory-content { font-size: 13px; color: #c9cdd4; line-height: 1.6; white-space: pre-wrap; max-height: 120px; overflow-y: auto; }
+.memory-view { display: flex; flex-direction: column; gap: 14px; }
+.toolbar-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.toolbar-spacer { flex: 1; }
+.meta-line { font-size: 12px; color: var(--text-3); }
+
+.memory-list { display: flex; flex-direction: column; }
+.memory-row {
+  display: flex; align-items: baseline; gap: 12px;
+  padding: 12px 0; border-bottom: 1px solid var(--line);
+}
+.memory-row:hover .row-delete { opacity: 1; }
+.memory-tag { flex-shrink: 0; }
+.memory-stock { font-size: 12px; color: var(--text-3); font-family: monospace; flex-shrink: 0; min-width: 64px; }
+.memory-content {
+  flex: 1; min-width: 0;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px; color: var(--text-2); line-height: 1.6;
+}
+.row-delete { opacity: 0; transition: opacity 0.15s; flex-shrink: 0; }
 </style>
