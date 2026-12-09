@@ -20,7 +20,7 @@
         </el-table-column>
         <el-table-column label="最终决策" min-width="200">
           <template #default="{ row }">
-            <div class="decision-preview">{{ extractDecision(row.finalDecision) }}</div>
+            <div class="decision-preview">{{ extractDecision(row.finalDecision || row.researchDecision) }}</div>
           </template>
         </el-table-column>
         <el-table-column label="耗时" width="90">
@@ -59,35 +59,35 @@
         <template v-if="currentReport.totalTokens"> · {{ currentReport.totalTokens }} tokens</template>
       </div>
 
-      <el-tabs class="report-tabs">
-        <el-tab-pane label="最终决策">
+      <el-tabs v-model="detailTab" class="report-tabs">
+        <el-tab-pane label="最终决策" name="final">
           <div class="markdown-body" v-html="renderMd(currentReport.finalDecision)"></div>
         </el-tab-pane>
-        <el-tab-pane label="技术面">
+        <el-tab-pane label="技术面" name="market">
           <div class="markdown-body" v-html="renderMd(currentReport.marketReport)"></div>
         </el-tab-pane>
-        <el-tab-pane label="消息面">
+        <el-tab-pane label="消息面" name="news">
           <div class="markdown-body" v-html="renderMd(currentReport.newsReport)"></div>
         </el-tab-pane>
-        <el-tab-pane label="情绪面">
+        <el-tab-pane label="情绪面" name="social">
           <div class="markdown-body" v-html="renderMd(currentReport.socialReport)"></div>
         </el-tab-pane>
-        <el-tab-pane label="基本面">
+        <el-tab-pane label="基本面" name="fundamental">
           <div class="markdown-body" v-html="renderMd(currentReport.fundamentalReport)"></div>
         </el-tab-pane>
-        <el-tab-pane label="投资决策">
+        <el-tab-pane label="投资决策" name="invest">
           <div class="markdown-body" v-html="renderMd(currentReport.researchDecision)"></div>
         </el-tab-pane>
-        <el-tab-pane label="交易计划">
+        <el-tab-pane label="交易计划" name="trade">
           <div class="markdown-body" v-html="renderMd(currentReport.tradeDecision)"></div>
         </el-tab-pane>
-        <el-tab-pane v-if="currentReport.bullArguments" label="多空辩论(旧)">
+        <el-tab-pane v-if="currentReport.bullArguments" label="多空辩论(旧)" name="bull">
           <div class="markdown-body" v-html="renderMd(currentReport.bullArguments)"></div>
         </el-tab-pane>
-        <el-tab-pane v-if="currentReport.riskDebate" label="风控辩论(旧)">
+        <el-tab-pane v-if="currentReport.riskDebate" label="风控辩论(旧)" name="riskDebate">
           <div class="markdown-body" v-html="renderMd(currentReport.riskDebate)"></div>
         </el-tab-pane>
-        <el-tab-pane label="经验记忆">
+        <el-tab-pane label="经验记忆" name="memory">
           <div class="markdown-body" v-html="renderMd(currentReport.recalledMemories)"></div>
         </el-tab-pane>
       </el-tabs>
@@ -136,6 +136,13 @@ const router = useRouter()
 const reports = ref([])
 const loading = ref(false)
 const currentReport = ref(null)
+const detailTab = ref('final')
+
+// 部分流水线不产出 finalDecision（决策词落在 researchDecision），默认页签落到有内容的节
+function openDetail(row) {
+  currentReport.value = row
+  detailTab.value = row.finalDecision ? 'final' : 'invest'
+}
 
 async function loadReports() {
   loading.value = true
@@ -151,7 +158,7 @@ async function loadReports() {
 }
 
 function viewDetail(row) {
-  currentReport.value = row
+  openDetail(row)
 }
 
 function backToList() {
@@ -198,10 +205,14 @@ function formatTime(ts) {
 // ===== 反思评估 =====
 const showReflect = ref(false)
 const reflectLoading = ref(false)
-const reflectForm = ref({ outcome: '正确', lesson: '' })
+const reflectForm = ref({ outcome: '', lesson: '' })
 
 async function submitReflect() {
   if (!currentReport.value) return
+  if (!reflectForm.value.outcome) {
+    ElMessage.warning('请先选择决策结果')
+    return
+  }
   reflectLoading.value = true
   try {
     await axios.post(`/api/reports/${currentReport.value.id}/reflect`, {
@@ -210,7 +221,7 @@ async function submitReflect() {
     })
     ElMessage.success('反思已保存，下次分析将召回此经验')
     showReflect.value = false
-    reflectForm.value = { outcome: '正确', lesson: '' }
+    reflectForm.value = { outcome: '', lesson: '' }
   } catch (e) {
     ElMessage.error('提交失败: ' + (e.response?.data?.message || e.message))
   } finally {

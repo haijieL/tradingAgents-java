@@ -92,7 +92,7 @@ body {
 }
 .nav-menu .el-menu-item:hover { color: var(--text); background: var(--surface-2); }
 .nav-menu .el-menu-item.is-active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-bottom: 2px solid var(--accent);
   background: transparent;
 }
@@ -104,7 +104,7 @@ body {
 }
 .nav-menu .el-sub-menu__title:hover { color: var(--text); background: var(--surface-2); }
 .nav-menu .config-active .el-sub-menu__title {
-  color: var(--accent);
+  color: var(--accent-text);
   border-bottom: 2px solid var(--accent);
 }
 
@@ -134,6 +134,8 @@ body {
 .el-card { border-radius: 10px; border-color: var(--line); box-shadow: none; }
 .el-card__header { font-size: 13.5px; font-weight: 600; color: var(--text); }
 .el-button { font-weight: 500; }
+/* 文字/链接按钮是小字文本，用可达蓝而不是按钮底色蓝 */
+.el-button--primary.is-link, .el-button--primary.is-text { color: var(--accent-text); }
 .el-tag { border-radius: 6px; font-size: 12px; }
 .el-dialog { border-radius: 12px; }
 .el-dialog__title { font-size: 15px; font-weight: 600; color: var(--text); }
@@ -174,6 +176,8 @@ body {
 }
 .markdown-body pre code { background: none; padding: 0; color: var(--text-2); }
 .markdown-body table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+/* 表头不换行：auto 布局下每列至少容纳表头宽度，避免窄列被挤成一字一行 */
+.markdown-body th { white-space: nowrap; }
 .markdown-body th, .markdown-body td {
   padding: 6px 10px;
   font-size: 13px;
@@ -205,6 +209,16 @@ body {
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ===== 系统"减少动态效果"开启时关闭动画与过渡 ===== */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 /* ===== 响应式 ===== */
 @media (max-width: 1024px) {

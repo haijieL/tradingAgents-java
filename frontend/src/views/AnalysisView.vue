@@ -8,6 +8,7 @@
         size="large"
         class="stock-input"
         @keyup.enter="startAnalysis"
+        @update:model-value="inputError = ''"
         :disabled="analyzing"
       >
         <template #prefix>
@@ -28,6 +29,7 @@
         <el-button link type="primary" @click="stepsOpen = true">自定义</el-button>
       </div>
     </div>
+    <div v-if="inputError && !analyzing" class="input-error" role="alert">{{ inputError }}</div>
 
     <!-- 分析步骤配置抽屉 -->
     <el-drawer v-model="stepsOpen" title="分析步骤" size="620px">
@@ -70,7 +72,10 @@
             <span class="event-time">{{ formatTime(evt.timestamp) }}</span>
             <span class="event-node"
                   :class="{ clickable: evt.type === 'NODE_COMPLETE' || evt.type === 'NODE_ERROR' }"
-                  @click="openOutput(evt)">{{ evt.nodeName }}</span>
+                  role="button"
+                  :tabindex="evt.type === 'NODE_COMPLETE' || evt.type === 'NODE_ERROR' ? 0 : -1"
+                  @click="openOutput(evt)"
+                  @keydown.enter="openOutput(evt)">{{ evt.nodeName }}</span>
             <el-tag v-if="evt.type === 'NODE_COMPLETE'" type="success" size="small" round>完成</el-tag>
             <el-tag v-else-if="evt.type === 'NODE_ERROR'" type="danger" size="small" round>失败</el-tag>
             <el-tag v-else-if="evt.type === 'NODE_START'" type="warning" size="small" round>执行中</el-tag>
@@ -108,7 +113,7 @@
           <div class="field-row"><span>耗时</span><b>{{ durationText }}</b></div>
           <div class="field-row"><span>Token</span><b>{{ result.totalTokens ?? '-' }}</b></div>
         </div>
-        <el-button class="trade-btn" type="danger" @click="executeDecision" :loading="trading">
+        <el-button class="trade-btn" type="primary" @click="executeDecision" :loading="trading">
           按决策交易
         </el-button>
       </aside>
@@ -149,6 +154,7 @@ const analyzing = ref(false)
 const events = ref([])
 const result = ref(null)
 const errorMsg = ref('')
+const inputError = ref('')
 const trading = ref(false)
 const outputDialog = reactive({ visible: false, title: '', content: '' })
 const stepsOpen = ref(false)
@@ -226,8 +232,9 @@ const durationText = computed(() => {
 const reportSections = computed(() => {
   const r = result.value
   if (!r) return []
+  // 决策词可能落在 researchDecision（部分流水线不产出 finalDecision），首节兜底避免打开即空
   return [
-    { key: 'final', label: '最终决策', content: r.finalDecision },
+    { key: 'final', label: '最终决策', content: r.finalDecision || r.researchDecision },
     { key: 'market', label: '技术面', content: r.marketReport },
     { key: 'news', label: '消息面', content: r.newsReport },
     { key: 'social', label: '情绪面', content: r.socialReport },
@@ -340,7 +347,12 @@ async function consumeAnalysisStream(url, body) {
 }
 
 async function startAnalysis() {
-  if (!stockCode.value || !isValidCode.value) {
+  if (!stockCode.value.trim()) {
+    inputError.value = '请输入股票代码'
+    return
+  }
+  if (!isValidCode.value) {
+    inputError.value = '代码格式不正确：A股为 6 位数字，港股为 HK + 4~5 位数字（如 600519、HK09988）'
     return
   }
 
@@ -348,6 +360,7 @@ async function startAnalysis() {
   events.value = []
   result.value = null
   errorMsg.value = ''
+  inputError.value = ''
   activeSection.value = 'final'
 
   try {
@@ -357,7 +370,9 @@ async function startAnalysis() {
     })
   } catch (error) {
     console.error('Analysis failed:', error)
-    errorMsg.value = `连接异常: ${error.message}`
+    errorMsg.value = error instanceof TypeError
+      ? '网络连接中断，请确认后端服务已启动后重试'
+      : `连接异常: ${error.message}`
   } finally {
     analyzing.value = false
   }
@@ -374,7 +389,9 @@ async function resumeAnalysis(reportId) {
     await consumeAnalysisStream(`/api/analysis/resume/${reportId}/stream`)
   } catch (error) {
     console.error('Resume failed:', error)
-    errorMsg.value = `续连异常: ${error.message}`
+    errorMsg.value = error instanceof TypeError
+      ? '网络连接中断，请确认后端服务已启动后重试'
+      : `续连异常: ${error.message}`
   } finally {
     analyzing.value = false
   }
@@ -416,6 +433,7 @@ onMounted(() => {
 .stock-input { max-width: 380px; }
 .analyze-btn { min-width: 110px; }
 .steps-summary { margin-left: auto; font-size: 13px; color: var(--text-3); }
+.input-error { font-size: 13px; color: var(--danger); margin-top: -6px; }
 
 /* 步骤抽屉 */
 .steps-toolbar { display: flex; gap: 8px; margin-bottom: 16px; }
@@ -449,7 +467,7 @@ onMounted(() => {
 .phase-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex-shrink: 0; }
 .phase-chip.done { color: var(--text-2); }
 .phase-chip.done .phase-dot { background: var(--success); }
-.phase-chip.running { color: var(--accent); font-weight: 500; }
+.phase-chip.running { color: var(--accent-text); font-weight: 500; }
 .phase-chip.running .phase-dot {
   background: var(--accent);
   animation: phase-pulse 1.2s ease-in-out infinite;
@@ -465,7 +483,7 @@ onMounted(() => {
   margin-top: 10px; font-size: 13px;
 }
 .status-text { color: var(--text-3); }
-.status-text.running { color: var(--accent); }
+.status-text.running { color: var(--accent-text); }
 
 /* 执行详情抽屉 */
 .event-list { display: flex; flex-direction: column; }
@@ -474,7 +492,8 @@ onMounted(() => {
 .event-time { font-size: 12px; color: var(--text-3); min-width: 70px; }
 .event-node { font-size: 13px; font-weight: 500; color: var(--text); }
 .event-node.clickable { cursor: pointer; }
-.event-node.clickable:hover { color: var(--accent); }
+.event-node.clickable:hover { color: var(--accent-text); }
+.event-node.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .memory-preview { margin-top: 8px; }
 .memory-body { max-height: 220px; overflow-y: auto; font-size: 13px; }
 

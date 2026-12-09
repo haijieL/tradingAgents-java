@@ -45,7 +45,7 @@
           </el-table-column>
           <el-table-column label="操作" width="80">
             <template #default="{ row }">
-              <el-button size="default" type="danger" text @click="openSell(row)">卖出</el-button>
+              <el-button size="default" type="success" text @click="openSell(row)">卖出</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -224,7 +224,7 @@ onMounted(() => { loadAccount(); loadOrders() })
 .acct-item { display: flex; flex-direction: column; gap: 2px; }
 .acct-label { font-size: 12px; color: var(--text-3); }
 .acct-value { font-size: 20px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
-.text-red { color: var(--up); }
+.text-red { color: var(--up-text); }
 .text-green { color: var(--down); }
 
 .trade-grid {

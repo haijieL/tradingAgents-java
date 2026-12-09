@@ -9,20 +9,26 @@
 
   --text: #1f2329;
   --text-2: #4e5969;
-  --text-3: #86909c;
+  /* 小字灰需在白/浅灰底上保住 4.5:1（白底 4.97、#f5f6f8 底 4.62） */
+  --text-3: #667085;
   --muted: #a9afbc;
 
   --accent: #3b82f6;
   --accent-hover: #2563eb;
+  /* 小字场景（导航选中/文字按钮/链接）用可达蓝：白底 5.17:1；
+     #3b82f6 仅 3.68:1，只留给按钮底色、装饰条与大字文本 */
+  --accent-text: #2563eb;
   --accent-soft: rgba(59, 130, 246, 0.1);
   --accent-border: rgba(59, 130, 246, 0.35);
 
-  /* A股语义：红涨绿跌 */
+  /* A股语义：红涨绿跌；小字号文本用深档保对比度（涨 #e5484d 3.91:1 仅够大字） */
   --up: #e5484d;
-  --down: #12b76a;
+  --up-text: #d92d20;
+  --down: #087f5b;
   --danger: #d92d20;
   --success: #16a34a;
-  --warning: #d97706;
+  --warning: #b45309;
+  --warning-soft-bg: rgba(217, 119, 6, 0.1);
   --info: #6b7280;
 
   /* Element Plus 变量映射：一处生效全局 */
@@ -43,7 +49,7 @@
   --el-color-success-light-9: rgba(22, 163, 74, 0.1);
 
   --el-color-warning: var(--warning);
-  --el-color-warning-dark-2: #b45309;
+  --el-color-warning-dark-2: #92400e;
   --el-color-warning-light-3: color-mix(in srgb, var(--warning) 70%, white);
   --el-color-warning-light-5: color-mix(in srgb, var(--warning) 50%, white);
   --el-color-warning-light-7: color-mix(in srgb, var(--warning) 30%, white);

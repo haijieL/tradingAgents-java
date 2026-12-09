@@ -12,7 +12,11 @@
             v-for="s in stocks" :key="s.code"
             class="stock-item"
             :class="{ active: selectedStock && selectedStock.code === s.code }"
+            role="button" tabindex="0"
+            :aria-label="`查看 ${s.name}（${s.code}）K线`"
             @click="selectStock(s)"
+            @keydown.enter="selectStock(s)"
+            @keydown.space.prevent="selectStock(s)"
           >
             <div class="stock-info">
               <span class="stock-name">{{ s.name }}</span>
@@ -32,7 +36,7 @@
             <el-radio-button value="monthly">月K</el-radio-button>
           </el-radio-group>
         </div>
-        <div class="chart-container">
+        <div class="chart-container" role="img" :aria-label="chartAria">
           <v-chart v-if="chartOption" :option="chartOption" autoresize theme="app-light" class="chart" />
           <el-empty v-else :description="selectedStock ? '暂无K线数据，请先同步' : '选择左侧股票查看K线'" :image-size="72" />
         </div>
@@ -78,7 +82,7 @@
           </div>
           <div v-if="sentimentTrend.length > 1" class="sentiment-trend">
             <div class="trend-title">近{{ sentimentTrend.length }}日涨跌比趋势</div>
-            <div ref="sentimentChartRef" class="sentiment-chart"></div>
+            <div ref="sentimentChartRef" class="sentiment-chart" role="img" aria-label="近10日涨跌比趋势折线图"></div>
           </div>
         </div>
         <el-empty v-else description="暂无情绪数据，点击同步获取" :image-size="48" />
@@ -129,6 +133,7 @@ const stocks = ref([])
 const selectedStock = ref(null)
 const period = ref('daily')
 const chartOption = ref(null)
+const chartAria = ref('')
 
 // 市场情绪数据
 const sentimentData = ref(null)
@@ -141,12 +146,12 @@ let sentimentChartInstance = null
 
 const sentimentLabel = computed(() => {
   if (!sentimentData.value?.sentimentLevel) return '未知'
-  const map = { ICE_POINT: '冰点', PANIC: '恐慌', WEAK: '低迷', NEUTRAL: '均衡', ACTIVE: '活跃', EUPHORIC: '亢奋', OVERHEAT: '过热' }
+  const map = { ICE_POINT: '冰点', COLD: '冰点', PANIC: '恐慌', WEAK: '低迷', NEUTRAL: '均衡', ACTIVE: '活跃', EUPHORIC: '亢奋', OVERHEAT: '过热' }
   return map[sentimentData.value.sentimentLevel] || sentimentData.value.sentimentLevel
 })
 const sentimentTagType = computed(() => {
   const level = sentimentData.value?.sentimentLevel
-  if (level === 'ICE_POINT' || level === 'PANIC') return 'danger'
+  if (level === 'ICE_POINT' || level === 'COLD' || level === 'PANIC') return 'danger'
   if (level === 'WEAK') return 'warning'
   if (level === 'EUPHORIC' || level === 'OVERHEAT') return 'danger'
   if (level === 'ACTIVE') return 'success'
@@ -170,7 +175,7 @@ function renderSentimentChart() {
         const p = params[0]
         const idx = p.dataIndex
         const item = trend[idx]
-        const labelMap = { ICE_POINT: '冰点', PANIC: '恐慌', WEAK: '低迷', NEUTRAL: '均衡', ACTIVE: '活跃', EUPHORIC: '亢奋', OVERHEAT: '过热' }
+        const labelMap = { ICE_POINT: '冰点', COLD: '冰点', PANIC: '恐慌', WEAK: '低迷', NEUTRAL: '均衡', ACTIVE: '活跃', EUPHORIC: '亢奋', OVERHEAT: '过热' }
         return `${p.name}<br/>涨跌比：${p.value}<br/>情绪：${labelMap[item.sentimentLevel] || '-'}`
       }
     },
@@ -181,7 +186,7 @@ function renderSentimentChart() {
     },
     yAxis: {
       type: 'value', name: '涨跌比',
-      nameTextStyle: { fontSize: 10 }
+      nameTextStyle: { fontSize: 12 }
     },
     series: [{
       type: 'line', data: ratios,
@@ -198,9 +203,9 @@ function renderSentimentChart() {
         silent: true, symbol: 'none',
         lineStyle: { type: 'dashed', color: '#d97706', width: 1 },
         data: [
-          { yAxis: 0.3, label: { formatter: '恐慌线', fontSize: 10, color: CHART_UP }, lineStyle: { color: CHART_UP } },
-          { yAxis: 1.0, label: { formatter: '均衡线', fontSize: 10, color: '#86909c' }, lineStyle: { color: '#86909c' } },
-          { yAxis: 3.0, label: { formatter: '亢奋线', fontSize: 10, color: '#d97706' }, lineStyle: { color: '#d97706' } }
+          { yAxis: 0.3, label: { formatter: '恐慌线', fontSize: 12, color: CHART_UP }, lineStyle: { color: CHART_UP } },
+          { yAxis: 1.0, label: { formatter: '均衡线', fontSize: 12, color: '#667085' }, lineStyle: { color: '#667085' } },
+          { yAxis: 3.0, label: { formatter: '亢奋线', fontSize: 12, color: '#d97706' }, lineStyle: { color: '#d97706' } }
         ]
       }
     }]
@@ -291,6 +296,10 @@ async function loadChart() {
 
 function buildChart(data) {
   const { dates, ohlc, volumes } = data
+  const periodLabel = { daily: '日K', weekly: '周K', monthly: '月K' }[period.value] || 'K线'
+  const last = ohlc.length ? ohlc[ohlc.length - 1] : null
+  chartAria.value = `${selectedStock.value?.name || ''} ${periodLabel}，共${dates.length}个交易日` +
+    (last ? `，最新收盘 ${last[1]}` : '')
   const ma5 = calcMA(ohlc, 5)
   const ma10 = calcMA(ohlc, 10)
   const ma20 = calcMA(ohlc, 20)
@@ -302,7 +311,7 @@ function buildChart(data) {
       trigger: 'axis',
       axisPointer: {
         type: 'cross',
-        crossStyle: { color: '#86909c', width: 0.5 },
+        crossStyle: { color: '#667085', width: 0.5 },
         lineStyle: { color: '#d0d5dd', width: 0.5, type: 'dashed' }
       },
       padding: [8, 12],
@@ -365,7 +374,7 @@ function buildChart(data) {
         backgroundColor: '#fafafa',
         fillerColor: 'rgba(59,130,246,0.08)',
         handleStyle: { color: '#ffffff', borderColor: CHART_ACCENT, borderWidth: 1 },
-        textStyle: { fontSize: 10 },
+        textStyle: { fontSize: 12 },
         dataBackground: { lineStyle: { color: '#d0d5dd' }, areaStyle: { color: '#f5f6f8' } }
       }
     ],
@@ -409,7 +418,7 @@ function buildChart(data) {
         itemStyle: {
           color: (params) => {
             const idx = params.dataIndex
-            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(240,68,56,0.5)' : 'rgba(18,183,106,0.5)'
+            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(217,45,32,0.5)' : 'rgba(8,127,91,0.5)'
           },
           borderRadius: [1, 1, 0, 0]
         }
@@ -459,13 +468,14 @@ onMounted(() => {
   margin-bottom: 2px;
 }
 .stock-item:hover { background: var(--surface-2); }
+.stock-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .stock-item.active { background: var(--accent-soft); }
-.stock-item.active .stock-name { color: var(--accent); }
+.stock-item.active .stock-name { color: var(--accent-text); }
 .stock-info { display: flex; flex-direction: column; gap: 2px; }
 .stock-name { font-size: 14px; font-weight: 500; color: var(--text); }
 .stock-code { font-size: 12px; color: var(--text-3); }
 .sync-btn { opacity: 0; transition: opacity 0.15s; }
-.stock-item:hover .sync-btn { opacity: 1; }
+.stock-item:hover .sync-btn, .stock-item:focus-within .sync-btn, .sync-btn:focus-visible { opacity: 1; }
 
 .chart-area { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .chart-header {
@@ -505,11 +515,11 @@ onMounted(() => {
 .cls-item:last-child { border-bottom: none; }
 .cls-item.important { border-left: 3px solid var(--warning); padding-left: 10px; background: rgba(217, 119, 6, 0.04); }
 .cls-badge {
-  display: inline-block; font-size: 11px; color: var(--warning);
-  background: rgba(217, 119, 6, 0.1);
+  display: inline-block; font-size: 12px; color: var(--warning);
+  background: var(--warning-soft-bg);
   padding: 1px 6px; border-radius: 3px; margin-right: 6px; font-weight: 600;
 }
-.cls-time { font-size: 11px; color: var(--text-3); margin-right: 8px; white-space: nowrap; }
+.cls-time { font-size: 12px; color: var(--text-3); margin-right: 8px; white-space: nowrap; }
 .cls-content { color: var(--text-2); }
 .cls-loading { text-align: center; color: var(--text-3); font-size: 13px; padding: 16px; }
 

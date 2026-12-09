@@ -1,8 +1,10 @@
 import { registerTheme } from 'echarts/core'
 
-export const CHART_UP = '#f04438'
-export const CHART_DOWN = '#12b76a'
+// 涨跌红绿取深档：白底 4.83:1 / 5.03:1，tooltip 小字与蜡烛图形双达标
+export const CHART_UP = '#d92d20'
+export const CHART_DOWN = '#087f5b'
 export const CHART_ACCENT = '#3b82f6'
+export const CHART_TEXT = '#667085'
 
 let registered = false
 
@@ -14,17 +16,17 @@ export function registerAppTheme() {
   registerTheme('app-light', {
     color: [CHART_ACCENT, '#d97706', '#7c5cfc', '#db2777', CHART_DOWN],
     backgroundColor: 'transparent',
-    legend: { textStyle: { color: '#86909c', fontSize: 11 } },
+    legend: { textStyle: { color: CHART_TEXT, fontSize: 12 } },
     categoryAxis: {
       axisLine: { lineStyle: { color: '#e5e7eb' } },
       axisTick: { show: false },
-      axisLabel: { color: '#86909c', fontSize: 10 },
+      axisLabel: { color: CHART_TEXT, fontSize: 12 },
       splitLine: { show: false }
     },
     valueAxis: {
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: '#86909c', fontSize: 10 },
+      axisLabel: { color: CHART_TEXT, fontSize: 12 },
       splitLine: { lineStyle: { color: '#eceef1', type: 'dashed' } }
     },
     tooltip: {

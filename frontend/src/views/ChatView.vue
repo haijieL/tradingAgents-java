@@ -6,7 +6,6 @@
       class="sidebar-toggle"
       :icon="Fold"
       circle
-      size="small"
       @click="sidebarVisible = !sidebarVisible"
     />
 
@@ -25,7 +24,11 @@
             :key="s.id"
             class="session-item"
             :class="{ active: s.id === activeSessionId }"
+            role="button" tabindex="0"
+            :aria-label="`打开对话：${s.title || '新对话'}`"
             @click="selectSession(s)"
+            @keydown.enter="selectSession(s)"
+            @keydown.space.prevent="selectSession(s)"
           >
             <div class="session-info">
               <div class="session-title">{{ s.title || '新对话' }}</div>
@@ -33,7 +36,11 @@
             </div>
             <el-icon
               class="session-delete"
+              role="button" tabindex="0"
+              aria-label="删除此对话"
               @click.stop="deleteSession(s)"
+              @keydown.enter.stop="deleteSession(s)"
+              @keydown.space.prevent.stop="deleteSession(s)"
             ><Delete /></el-icon>
           </div>
           <div v-if="sessions.length === 0" class="session-empty">暂无对话记录</div>
@@ -51,7 +58,7 @@
     <!-- Main chat area -->
     <div class="chat-main">
       <!-- Messages -->
-      <div class="messages-area" ref="messagesRef">
+      <div class="messages-area" ref="messagesRef" @scroll="onMessagesScroll">
         <div v-if="messages.length === 0 && !loading" class="empty-state">
           <div class="empty-icon">
             <el-icon :size="44"><ChatDotRound /></el-icon>
@@ -84,6 +91,9 @@
             <span class="thinking-text">思考中...</span>
           </div>
         </div>
+        <button v-if="!stickToBottom" type="button" class="scroll-bottom-btn" @click="scrollToBottom(true)">
+          回到底部 ↓
+        </button>
       </div>
 
       <!-- Input area -->
@@ -166,7 +176,18 @@ function formatMessageTime(ts) {
 }
 
 // ===== Auto-scroll =====
-function scrollToBottom() {
+// 用户上翻阅读时暂停自动跟随，回到底部或发送自己的消息时恢复
+const stickToBottom = ref(true)
+
+function onMessagesScroll() {
+  const el = messagesRef.value
+  if (!el) return
+  stickToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+}
+
+function scrollToBottom(force = false) {
+  if (!force && !stickToBottom.value) return
+  stickToBottom.value = true
   nextTick(() => {
     if (messagesRef.value) {
       messagesRef.value.scrollTop = messagesRef.value.scrollHeight
@@ -267,7 +288,7 @@ async function sendMessage() {
   inputText.value = ''
   sending.value = true
   thinking.value = true
-  scrollToBottom()
+  scrollToBottom(true)
 
   // Prepare assistant message for streaming
   let assistantContent = ''
@@ -343,7 +364,8 @@ async function sendMessage() {
     }
   } catch (e) {
     console.error('Send message failed:', e)
-    ElMessage.error('发送失败: ' + e.message)
+    const offline = e instanceof TypeError
+    ElMessage.error(offline ? '网络连接中断，请确认服务已启动后重试' : '发送失败：' + e.message)
     // Remove empty assistant message if nothing was received
     if (assistantMsg.content === '') {
       const idx = messages.value.indexOf(assistantMsg)
@@ -426,6 +448,11 @@ onUnmounted(() => {
   background: var(--surface-2);
 }
 
+.session-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .session-item.active {
   background: var(--accent-soft);
   border-left-color: var(--accent);
@@ -450,7 +477,7 @@ onUnmounted(() => {
 }
 
 .session-time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-3);
   margin-top: 2px;
 }
@@ -464,8 +491,14 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.session-item:hover .session-delete {
+.session-item:hover .session-delete,
+.session-delete:focus-visible {
   opacity: 1;
+}
+
+.session-delete:focus-visible {
+  outline: 2px solid var(--danger);
+  border-radius: 4px;
 }
 
 .session-delete:hover {
@@ -496,6 +529,24 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 18px;
 }
+
+/* 用户上翻阅读时出现，点击回到底部并恢复自动跟随 */
+.scroll-bottom-btn {
+  position: sticky;
+  bottom: 12px;
+  align-self: center;
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(16, 24, 40, 0.12);
+}
+.scroll-bottom-btn:hover { color: var(--text); border-color: var(--border-strong); }
+.scroll-bottom-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ===== Empty State ===== */
 .empty-state {
@@ -560,8 +611,8 @@ onUnmounted(() => {
 }
 
 .message-time {
-  font-size: 11px;
-  color: var(--muted);
+  font-size: 12px;
+  color: var(--text-3);
   margin-top: 6px;
 }
 
@@ -672,9 +723,18 @@ onUnmounted(() => {
 }
 
 /* ===== Responsive ===== */
+/* 负边距必须与 App.vue .app-main 各断点的 padding 严格相等，否则出现横向溢出 */
+@media (max-width: 1024px) {
+  .chat-view {
+    margin: -18px -16px;
+  }
+}
+
 @media (max-width: 768px) {
   .chat-view {
     margin: -12px;
+    /* 顶栏在此断点换行为两行（约 96px），不再固定 52px */
+    height: calc(100vh - 96px);
   }
 
   .messages-area {

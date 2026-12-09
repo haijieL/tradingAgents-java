@@ -26,14 +26,27 @@
 
     <!-- 记忆行列表 -->
     <div class="memory-list">
-      <div v-for="m in memories" :key="m.id" class="memory-row">
+      <div
+        v-for="m in memories" :key="m.id"
+        class="memory-row"
+        role="button" tabindex="0"
+        aria-label="查看记忆全文"
+        @click="openDetail(m)"
+        @keydown.enter="openDetail(m)"
+        @keydown.space.prevent="openDetail(m)"
+      >
         <el-tag size="small" :type="getTypeTag(m)" effect="plain" class="memory-tag">{{ getTypeLabel(m) }}</el-tag>
         <span class="memory-stock">{{ getStock(m) }}</span>
         <div class="memory-content">{{ getContent(m) }}</div>
-        <el-button class="row-delete" size="small" text type="danger" @click="deleteMemory(m.id)">删除</el-button>
+        <el-button class="row-delete" size="small" text type="danger" @click.stop="deleteMemory(m.id)">删除</el-button>
       </div>
       <el-empty v-if="memories.length === 0" description="暂无记忆数据" :image-size="60" />
     </div>
+
+    <!-- 记忆全文 -->
+    <el-dialog v-model="detail.visible" :title="detail.title" width="640px" destroy-on-close>
+      <div class="memory-detail-content">{{ detail.content }}</div>
+    </el-dialog>
 
     <!-- 添加对话框 -->
     <el-dialog v-model="addDialog.visible" title="添加经验" width="560px" destroy-on-close>
@@ -76,6 +89,14 @@ const addDialog = reactive({
   visible: false, saving: false,
   form: { stockCode: '', type: 'reflection_memory', content: '' }
 })
+
+const detail = reactive({ visible: false, title: '', content: '' })
+
+function openDetail(m) {
+  detail.title = `${getTypeLabel(m)} · ${getStock(m) || '通用'}`
+  detail.content = getContent(m)
+  detail.visible = true
+}
 
 function getContent(m) {
   return m.content || m.text || ''
@@ -168,8 +189,11 @@ onMounted(() => { loadMemories(); loadStats() })
 .memory-row {
   display: flex; align-items: baseline; gap: 12px;
   padding: 12px 0; border-bottom: 1px solid var(--line);
+  cursor: pointer;
 }
-.memory-row:hover .row-delete { opacity: 1; }
+.memory-row:hover { background: var(--surface-2); }
+.memory-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.memory-row:hover .row-delete, .row-delete:focus-visible { opacity: 1; }
 .memory-tag { flex-shrink: 0; }
 .memory-stock { font-size: 12px; color: var(--text-3); font-family: monospace; flex-shrink: 0; min-width: 64px; }
 .memory-content {
@@ -179,4 +203,5 @@ onMounted(() => { loadMemories(); loadStats() })
   font-size: 13px; color: var(--text-2); line-height: 1.6;
 }
 .row-delete { opacity: 0; transition: opacity 0.15s; flex-shrink: 0; }
+.memory-detail-content { font-size: 14px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 </style>

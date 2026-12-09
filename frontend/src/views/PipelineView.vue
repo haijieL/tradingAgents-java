@@ -226,8 +226,20 @@ async function deleteNode(node) {
 
 async function moveNode(node, direction) {
   const newStage = node.stageOrder + direction
+  // PUT 缺失的字段会被后端实体默认值覆盖（stageType→AUTO、debateRounds→2），必须传全量
   try {
-    await axios.put(`/api/pipeline/${node.id}`, { stageOrder: newStage, positionInStage: 0 })
+    await axios.put(`/api/pipeline/${node.id}`, {
+      nodeKey: node.nodeKey,
+      displayName: node.displayName,
+      contextType: node.contextType,
+      stageOrder: newStage,
+      stageType: node.stageType || 'AUTO',
+      debateRounds: node.debateRounds || 2,
+      providerId: node.providerId || '',
+      modelName: node.modelName || '',
+      systemPrompt: node.systemPrompt || '',
+      positionInStage: node.positionInStage ?? 0
+    })
     await loadNodes()
   } catch (e) { ElMessage.error('移动失败') }
 }

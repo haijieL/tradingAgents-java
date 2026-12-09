@@ -321,8 +321,9 @@ onMounted(loadAll)
   border-left: 2px solid transparent;
 }
 .settings-nav button:hover { color: var(--text); background: var(--surface-2); }
+.settings-nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .settings-nav button.active {
-  color: var(--accent); font-weight: 500;
+  color: var(--accent-text); font-weight: 500;
   border-left-color: var(--accent);
   background: var(--accent-soft);
 }

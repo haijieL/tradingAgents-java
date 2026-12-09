@@ -1,5 +1,5 @@
 <template>
-  <div class="kline-chart">
+  <div class="kline-chart" role="img" :aria-label="chartAria">
     <v-chart :option="chartOption" autoresize theme="app-light" class="chart" />
   </div>
 </template>
@@ -31,6 +31,7 @@ const props = defineProps({
 })
 
 const chartOption = ref({})
+const chartAria = ref('')
 
 async function loadKline() {
   if (!props.stockCode) return
@@ -44,6 +45,11 @@ async function loadKline() {
 
 function buildChart(data) {
   const { dates, ohlc, volumes } = data
+  const lastClose = ohlc.length ? ohlc[ohlc.length - 1][1] : null
+  const prevClose = ohlc.length > 1 ? ohlc[ohlc.length - 2][1] : null
+  const changeText =
+    lastClose != null && prevClose ? `，最新收盘 ${lastClose}，较前一日 ${(lastClose - prevClose >= 0 ? '+' : '') + ((lastClose - prevClose) / prevClose * 100).toFixed(2)}%` : ''
+  chartAria.value = `${props.stockCode} 日K线，近${props.days}个交易日${changeText}`
 
   // 计算MA
   const ma5 = calcMA(ohlc, 5)
@@ -56,7 +62,7 @@ function buildChart(data) {
       trigger: 'axis',
       axisPointer: {
         type: 'cross',
-        crossStyle: { color: '#86909c', width: 0.5 },
+        crossStyle: { color: '#667085', width: 0.5 },
         lineStyle: { color: '#d0d5dd', width: 0.5, type: 'dashed' }
       },
       padding: [8, 12],
@@ -119,7 +125,7 @@ function buildChart(data) {
         backgroundColor: '#fafafa',
         fillerColor: 'rgba(59,130,246,0.08)',
         handleStyle: { color: '#ffffff', borderColor: CHART_ACCENT, borderWidth: 1 },
-        textStyle: { fontSize: 10 },
+        textStyle: { fontSize: 12 },
         dataBackground: { lineStyle: { color: '#d0d5dd' }, areaStyle: { color: '#f5f6f8' } }
       }
     ],
@@ -157,7 +163,7 @@ function buildChart(data) {
         itemStyle: {
           color: (params) => {
             const idx = params.dataIndex
-            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(240,68,56,0.5)' : 'rgba(18,183,106,0.5)'
+            return ohlc[idx][1] >= ohlc[idx][0] ? 'rgba(217,45,32,0.5)' : 'rgba(8,127,91,0.5)'
           },
           borderRadius: [1, 1, 0, 0]
         }
