@@ -106,7 +106,7 @@ class MarketDataServiceTest {
                 .containsEntry("weekly", 1)
                 .containsEntry("monthly", 1);
         for (String table : List.of("kline_daily", "kline_weekly", "kline_monthly")) {
-            verify(jdbcTemplate).batchUpdate(contains(table), batchArgsCaptor.capture());
+            verify(jdbcTemplate).batchUpdate(contains("INSERT INTO " + table), batchArgsCaptor.capture());
             List<Object[]> args = batchArgsCaptor.getValue();
             assertThat(args).hasSize(1);
             assertThat(args.get(0)).containsExactly(
@@ -125,8 +125,8 @@ class MarketDataServiceTest {
 
         verify(tencentProvider, never()).fetchKlineDataBySecid(anyString(), anyInt(), anyInt());
         ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate, times(3)).batchUpdate(sqlCaptor.capture(), anyList());
-        assertThat(sqlCaptor.getAllValues()).allSatisfy(sql -> assertThat(sql)
+        verify(jdbcTemplate, times(5)).batchUpdate(sqlCaptor.capture(), anyList());
+        assertThat(sqlCaptor.getAllValues()).filteredOn(sql -> sql.contains("INSERT INTO")).allSatisfy(sql -> assertThat(sql)
                 .contains("ON CONFLICT (code, trade_date) DO UPDATE")
                 .contains("amount = COALESCE(EXCLUDED.amount")
                 .contains("change_pct = COALESCE(EXCLUDED.change_pct")

@@ -20,12 +20,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.UnaryOperator;
 
 /**
  * 行情数据服务 (数据层核心入口)
@@ -160,17 +164,18 @@ public class MarketDataService {
 
     private int syncDaily(String code, int days) {
         List<KlineRecord> records = fetchKlinesWithFallback(code, days, EastmoneyDataProvider.KLT_DAILY);
-        return upsertKlines("kline_daily", code, records);
+        return upsertKlines("kline_daily", code, records, null);
     }
 
     private int syncWeekly(String code, int days) {
         List<KlineRecord> records = fetchKlinesWithFallback(code, days * 4, EastmoneyDataProvider.KLT_WEEKLY);
-        return upsertKlines("kline_weekly", code, records);
+        return upsertKlines("kline_weekly", code, records,
+                date -> date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)));
     }
 
     private int syncMonthly(String code, int days) {
         List<KlineRecord> records = fetchKlinesWithFallback(code, days * 8, EastmoneyDataProvider.KLT_MONTHLY);
-        return upsertKlines("kline_monthly", code, records);
+        return upsertKlines("kline_monthly", code, records, date -> date.withDayOfMonth(1));
     }
 
     /**
@@ -203,9 +208,13 @@ public class MarketDataService {
      * 批量 upsert K线 (JDBC): ON CONFLICT + COALESCE 实现"新值非空才覆盖",
      * 避免降级源(腾讯不返回 amount/change_pct/amplitude/change_amt/turnover)的空字段反向清空已入库的东财数据;
      * 同时把逐行 merge(每行 SELECT+INSERT/UPDATE)收敛为一次批量提交。
+     * 周线/月线的盘中未走完 bar 每次同步会换交易日日期落成新行, periodStart 非空时
+     * 按周期清理批内最新 bar 之前的同周期旧行(每个周期只保留最新一根);
+     * 日线以交易日自身为主键, periodStart 传 null 跳过清理。
      * 表名仅由本类固定字面量传入, 不接受外部输入
      */
-    private int upsertKlines(String table, String code, List<KlineRecord> records) {
+    private int upsertKlines(String table, String code, List<KlineRecord> records,
+                             UnaryOperator<LocalDate> periodStart) {
         if (records.isEmpty()) {
             return 0;
         }
@@ -231,7 +240,25 @@ public class MarketDataService {
                         r.amplitude(), r.changeAmt(), r.turnover()})
                 .toList();
         jdbcTemplate.batchUpdate(sql, batchArgs);
+        if (periodStart != null) {
+            deleteSupersededBars(table, code, records, periodStart);
+        }
         return records.size();
+    }
+
+    /** 同周期内早于批内最新 bar 的行都是上一批同步留下的盘中残缺 bar */
+    private void deleteSupersededBars(String table, String code, List<KlineRecord> records,
+                                      UnaryOperator<LocalDate> periodStart) {
+        Map<LocalDate, LocalDate> newestBarByPeriod = new HashMap<>();
+        for (KlineRecord record : records) {
+            newestBarByPeriod.merge(periodStart.apply(record.tradeDate()), record.tradeDate(),
+                    (a, b) -> a.isAfter(b) ? a : b);
+        }
+        List<Object[]> args = newestBarByPeriod.entrySet().stream()
+                .map(e -> new Object[]{code, e.getKey(), e.getValue()})
+                .toList();
+        jdbcTemplate.batchUpdate(
+                "DELETE FROM %s WHERE code = ? AND trade_date >= ? AND trade_date < ?".formatted(table), args);
     }
 
     /** 相邻K线级别请求间隔, 打散东财的突发请求特征 */
