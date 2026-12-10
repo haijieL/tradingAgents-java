@@ -7,6 +7,7 @@ import com.tradingagents.api.repository.AnalysisReportRepository;
 import com.tradingagents.api.repository.GraphCheckpointRepository;
 import com.tradingagents.core.event.GraphEvent;
 import com.tradingagents.core.graph.DbCheckpointSaver;
+import com.tradingagents.core.graph.DecisionDirections;
 import com.tradingagents.core.graph.GraphFingerprint;
 import com.tradingagents.core.graph.GraphRunContext;
 import com.tradingagents.core.graph.PipelineService;
@@ -643,31 +644,16 @@ public class AnalysisService {
     }
 
     /**
-     * 决策方向判定：优先读结构化输出写入的 state 键（TradeDecision），
-     * 归一化为标准方向词；fallback 保留关键词匹配（结构化解析失败降级为纯文本时不至于中断）
+     * 决策方向判定：优先读结构化输出写入的 state 键（经 {@link DecisionDirections} 归一，
+     * 未命中别名表的值兜底「未知」），fallback 从最终决策文本取首次出现的方向词
      */
     private String extractDecisionDirection(Map<String, Object> data) {
         Object structured = data.get(StateKeys.TRADE_DECISION_DIRECTION);
         if (structured != null && !structured.toString().isBlank()) {
-            String s = structured.toString();
-            for (String keyword : new String[]{"买入", "卖出", "持有", "观望"}) {
-                if (s.contains(keyword)) return keyword;
-            }
-            return s;
+            return DecisionDirections.normalizeOrUnknown(structured.toString());
         }
-        return extractDecisionDirectionFromText(StateKeys.str(data, StateKeys.FINAL_DECISION));
-    }
-
-    /**
-     * 从最终决策文本中提取方向关键词（fallback）
-     */
-    private String extractDecisionDirectionFromText(String finalDecision) {
-        if (finalDecision == null) return "未知";
-        if (finalDecision.contains("买入")) return "买入";
-        if (finalDecision.contains("卖出")) return "卖出";
-        if (finalDecision.contains("持有")) return "持有";
-        if (finalDecision.contains("观望")) return "观望";
-        return "未知";
+        String fromText = DecisionDirections.fromText(StateKeys.str(data, StateKeys.FINAL_DECISION));
+        return fromText != null ? fromText : "未知";
     }
 
     private String truncate(String text, int maxLen) {

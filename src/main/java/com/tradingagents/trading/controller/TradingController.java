@@ -2,6 +2,7 @@ package com.tradingagents.trading.controller;
 
 import com.tradingagents.api.entity.AnalysisReport;
 import com.tradingagents.api.repository.AnalysisReportRepository;
+import com.tradingagents.core.graph.DecisionDirections;
 import com.tradingagents.trading.dto.AccountSummary;
 import com.tradingagents.trading.dto.TradeRequest;
 import com.tradingagents.trading.entity.TradeOrder;
@@ -169,15 +170,9 @@ public class TradingController {
         }
     }
 
-    /** 从决策文本中解析方向: BUY / SELL / HOLD / WAIT */
+    /** 从决策文本中解析方向: BUY / SELL / HOLD / WAIT（取文中首次出现的方向词，无固定词序偏置） */
     private String parseDirection(String decision) {
-        String lower = decision.toLowerCase();
-        // 匹配 "最终操作: 买入" 或 "操作方向: 买入" 等
-        if (lower.contains("买入") || lower.contains("buy")) return "BUY";
-        if (lower.contains("卖出") || lower.contains("sell")) return "SELL";
-        if (lower.contains("持有") || lower.contains("hold")) return "HOLD";
-        if (lower.contains("观望") || lower.contains("wait")) return "WAIT";
-        return null;
+        return DecisionDirections.toOrderSide(DecisionDirections.fromText(decision));
     }
 
     /** 从决策文本中解析仓位比例 (X成) */
