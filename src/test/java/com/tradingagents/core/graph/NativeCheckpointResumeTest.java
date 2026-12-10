@@ -14,7 +14,6 @@ import com.tradingagents.api.repository.GraphCheckpointRepository;
 import com.tradingagents.core.event.GraphEvent;
 import com.tradingagents.api.entity.PipelineNode;
 import com.tradingagents.api.repository.PipelineNodeRepository;
-import com.tradingagents.config.AgentModelConfigService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -41,7 +40,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -73,8 +71,6 @@ class NativeCheckpointResumeTest {
     private PipelineNodeRepository nodeRepository;
     @Mock
     private ReactAgentNodeFactory agentFactory;
-    @Mock
-    private AgentModelConfigService modelConfigService;
 
     /** 3 个单节点阶段：stage_1 市场分析师 / stage_2 消息面分析师 / stage_3 社情分析师 */
     private List<PipelineNode> threeSingleStages() {
@@ -99,11 +95,6 @@ class NativeCheckpointResumeTest {
         return n;
     }
 
-    private void stubModelConfig() {
-        lenient().when(modelConfigService.getConfig(anyString()))
-                .thenReturn(new AgentModelConfigService.AgentModelConfig("any", "any", "1", "qwen"));
-    }
-
     /**
      * agentFactory.create → 按 nodeKey 生成 mock ReactAgent：call 睡 delayMs 后返回文本。
      * 首调用延迟（firstCallDelayMs）给"崩溃点取消"留窗口，续跑里的后续调用瞬时完成。
@@ -126,8 +117,7 @@ class NativeCheckpointResumeTest {
     }
 
     private PipelineService newService() {
-        stubModelConfig();
-        return new PipelineService(nodeRepository, agentFactory, modelConfigService);
+        return new PipelineService(nodeRepository, agentFactory);
     }
 
     private SaaPipelineGraph buildGraph(List<PipelineNode> nodes, GraphRunContext run) {

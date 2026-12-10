@@ -4,7 +4,6 @@ import com.alibaba.cloud.ai.graph.state.strategy.AppendStrategy;
 import com.alibaba.cloud.ai.graph.state.strategy.ReplaceStrategy;
 import com.tradingagents.api.entity.PipelineNode;
 import com.tradingagents.api.repository.PipelineNodeRepository;
-import com.tradingagents.config.AgentModelConfigService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -16,8 +15,6 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -27,11 +24,9 @@ class PipelineServiceTest {
     private PipelineNodeRepository nodeRepository;
     @Mock
     private ReactAgentNodeFactory agentFactory;
-    @Mock
-    private AgentModelConfigService modelConfigService;
 
     private PipelineService newService() {
-        return new PipelineService(nodeRepository, agentFactory, modelConfigService);
+        return new PipelineService(nodeRepository, agentFactory);
     }
 
     private PipelineNode node(String nodeKey, String displayName, String contextType,
@@ -60,11 +55,6 @@ class PipelineServiceTest {
                 node("risk_aggressive", "激进风控", "RISK", 4, 0, "DEBATE", 3),
                 node("risk_conservative", "保守风控", "RISK", 4, 1, "DEBATE", 3)
         );
-    }
-
-    private void stubModelConfig() {
-        lenient().when(modelConfigService.getConfig(anyString()))
-                .thenReturn(new AgentModelConfigService.AgentModelConfig("any", "any", "1", "qwen"));
     }
 
     @Test
@@ -128,10 +118,9 @@ class PipelineServiceTest {
 
     @Test
     void assembledGraphCompilesWithForkJoinDebateAndEntryRouter() {
-        stubModelConfig();
         when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
 
-        // 全形态装配：并行分析师（单模型串行）+ 辩论条件边 + resume 入口路由——结构必须可编译
+        // 全形态装配：并行分析师 fork/join + 辩论条件边 + resume 入口路由——结构必须可编译
         SaaPipelineGraph pipeline = newService().buildGraph(null,
                 new GraphRunContext(null, new RunMetrics(), null));
 
@@ -139,20 +128,6 @@ class PipelineServiceTest {
         assertThat(pipeline.stateGraph()).isNotNull();
         org.assertj.core.api.Assertions.assertThatCode(() -> pipeline.stateGraph().compile())
                 .doesNotThrowAnyException();
-    }
-
-    @Test
-    void assembledGraphCompilesWithMultiModelParallelFork() {
-        stubModelConfig();
-        when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc()).thenReturn(defaultNodes());
-        // market_analyst 用不同模型 → stage_1 触发 fork/join（异模型组间并行）
-        when(modelConfigService.getConfig("market_analyst"))
-                .thenReturn(new AgentModelConfigService.AgentModelConfig("market_analyst", "市场分析师", "2", "deepseek"));
-
-        SaaPipelineGraph pipeline = newService().buildGraph(null,
-                new GraphRunContext(null, new RunMetrics(), null));
-
-        assertThatCode(() -> pipeline.stateGraph().compile()).doesNotThrowAnyException();
     }
 
     @Test

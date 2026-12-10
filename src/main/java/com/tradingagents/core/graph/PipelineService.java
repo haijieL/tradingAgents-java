@@ -7,7 +7,6 @@ import com.alibaba.cloud.ai.graph.action.AsyncNodeAction;
 import com.alibaba.cloud.ai.graph.action.EdgeAction;
 import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.alibaba.cloud.ai.graph.exception.GraphStateException;
-import com.tradingagents.config.AgentModelConfigService;
 import com.tradingagents.core.event.GraphEvent;
 import com.tradingagents.api.entity.PipelineNode;
 import com.tradingagents.api.repository.PipelineNodeRepository;
@@ -25,8 +24,9 @@ import java.util.stream.Collectors;
  * <pre>
  * START ──条件边(resume_stage 入口路由)──→ stage_i__entry
  * stage__entry: PHASE_START 事件（辩论段并初始化轮次计数）
- *   SINGLE/SEQUENTIAL: 线性链
- *   PARALLEL: 按模型分组——同模型组内串行链，异模型组间 fork/join（addParallelJoin）
+ *   SINGLE: 线性链
+ *   PARALLEL: 全节点 fork/join 并发（addParallelJoin），join 后合并各节点写入——
+ *             阶段间串行、阶段内并发；需要串行就把节点拆成多个阶段
  *   DEBATE:   条件边轮转（debate_round ≤ maxRounds 回首位辩手）
  * stage__exit: PHASE_COMPLETE 事件 + 业务断点回调（analysis_report.stage + state_snapshot）
  * </pre>
@@ -42,14 +42,11 @@ public class PipelineService {
 
     private final PipelineNodeRepository nodeRepository;
     private final ReactAgentNodeFactory agentFactory;
-    private final AgentModelConfigService modelConfigService;
 
     public PipelineService(PipelineNodeRepository nodeRepository,
-                           ReactAgentNodeFactory agentFactory,
-                           AgentModelConfigService modelConfigService) {
+                           ReactAgentNodeFactory agentFactory) {
         this.nodeRepository = nodeRepository;
         this.agentFactory = agentFactory;
-        this.modelConfigService = modelConfigService;
     }
 
     /**
@@ -196,14 +193,6 @@ public class PipelineService {
         }
     }
 
-    private List<String> concat(String head, List<String> middle, String tail) {
-        List<String> path = new ArrayList<>();
-        path.add(head);
-        path.addAll(middle);
-        path.add(tail);
-        return path;
-    }
-
     /** 辩论：入口→辩手链式发言；末位辩手后条件边——轮次未到上限回首位辩手开新一轮，否则进出口屏障 */
     private void assembleDebate(StateGraph graph, StageSpec spec) throws GraphStateException {
         List<String> debaters = spec.nodeIds();
@@ -222,37 +211,19 @@ public class PipelineService {
     }
 
     /**
-     * 并行：按模型分组（原 GraphExecutor.executeParallel 语义）——同模型组内串行（避免打满
-     * 单一 API key 触发限流），异模型组间 fork/join 并发（SAA ParallelEdgeProcessor）
+     * 并行：阶段内全节点 fork/join 并发（SAA ParallelNode，ALL_OF 聚合——各分支写入
+     * 无键冲突时按 key 合并），join 后进出口屏障单线程收尾
      */
     private void assembleParallel(StateGraph graph, StageSpec spec) throws GraphStateException {
-        Map<String, List<String>> modelGroups = new LinkedHashMap<>();
-        for (String nodeId : spec.nodeIds()) {
-            modelGroups.computeIfAbsent(modelKey(nodeId), k -> new ArrayList<>()).add(nodeId);
-        }
-
-        if (modelGroups.size() == 1) {
-            log.info("All agents use same model [{}], executing sequentially", modelGroups.keySet().iterator().next());
-            chain(graph, concat(spec.entryNode(), spec.nodeIds(), spec.exitNode()));
-            return;
-        }
-
-        log.info("Agents use {} different models, executing groups in parallel", modelGroups.size());
         // 编译期会把多目标边的源节点替换成合成 ParallelNode（覆盖其 action），
         // fork 必须挂在专用过路节点上，入口屏障（phaseStart）才能保留自身动作
         String forkNode = spec.id() + "__fork";
         graph.addNode(forkNode, AsyncNodeAction.node_async((NodeAction) state -> Map.of()));
-        List<String> heads = new ArrayList<>();
-        List<String> tails = new ArrayList<>();
-        for (List<String> group : modelGroups.values()) {
-            heads.add(group.get(0));
-            tails.add(group.get(group.size() - 1));
-            chain(graph, group);
-        }
         graph.addEdge(spec.entryNode(), forkNode);
-        graph.addEdge(forkNode, heads);
-        graph.addEdge(tails, spec.exitNode());
+        graph.addEdge(forkNode, spec.nodeIds());
+        graph.addEdge(spec.nodeIds(), spec.exitNode());
         graph.addParallelJoin(forkNode, spec.exitNode());
+        log.info("Stage {} forks {} nodes in parallel: {}", spec.id(), spec.nodeIds().size(), spec.nodeIds());
     }
 
     private EdgeAction entryRouter(List<StageSpec> specs) {
@@ -338,17 +309,6 @@ public class PipelineService {
             return Map.of();
         };
         return AsyncNodeAction.node_async(action);
-    }
-
-    // ===== 模型分组 =====
-
-    /** 获取agent的模型标识 (provider:modelName)，用于分组（原 GraphExecutor.getModelKey） */
-    private String modelKey(String agentId) {
-        var config = modelConfigService.getConfig(agentId);
-        String provider = config.providerId();
-        String modelName = config.modelName();
-        if (provider == null) return "default";
-        return provider + ":" + (modelName != null && !modelName.isEmpty() ? modelName : "default");
     }
 
     // ===== 其他 CRUD（不变） =====

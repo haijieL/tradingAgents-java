@@ -8,7 +8,6 @@ import com.tradingagents.api.entity.AnalysisReport;
 import com.tradingagents.api.repository.GraphCheckpointRepository;
 import com.tradingagents.api.repository.AnalysisReportRepository;
 import com.tradingagents.api.repository.PipelineNodeRepository;
-import com.tradingagents.config.AgentModelConfigService;
 import com.tradingagents.core.graph.DbCheckpointSaver;
 import com.tradingagents.core.graph.GraphFingerprint;
 import com.tradingagents.core.graph.GraphRunContext;
@@ -84,8 +83,6 @@ class AnalysisServiceResumeDualTrackTest {
     private PipelineNodeRepository nodeRepository;
     @Mock
     private ReactAgentNodeFactory agentFactory;
-    @Mock
-    private AgentModelConfigService modelConfigService;
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
@@ -137,14 +134,12 @@ class AnalysisServiceResumeDualTrackTest {
             });
             return agent;
         });
-        org.mockito.Mockito.lenient().when(modelConfigService.getConfig(anyString()))
-                .thenReturn(new AgentModelConfigService.AgentModelConfig("any", "any", "1", "qwen"));
         when(nodeRepository.findByEnabledTrueOrderByStageOrderAscPositionInStageAsc())
                 .thenReturn(List.of(
                         node("market_analyst", "市场分析师", "ANALYST_MARKET", 1),
                         node("news_analyst", "消息面分析师", "ANALYST_NEWS", 2)));
         pipelineService = org.mockito.Mockito.spy(
-                new PipelineService(nodeRepository, agentFactory, modelConfigService));
+                new PipelineService(nodeRepository, agentFactory));
         service = new AnalysisService(pipelineService, marketDataService, newsProvider, fundamentalProvider,
                 sentimentProvider, clsProvider, tencentProvider, reportRepository, checkpointRepository,
                 memoryService, jsonMapper);
