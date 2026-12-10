@@ -7,7 +7,6 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.Objects;
 
 /**
  * 东方财富基本面 Provider (估值 / 财务 / 风险数据)
@@ -80,8 +79,8 @@ public class EastmoneyFundamentalProvider {
             fd.industry = readText(data, "f127");
             fd.totalMarketCapYi = readYi(data, "f116");
             fd.floatMarketCapYi = readYi(data, "f117");
-            fd.peTtm = Objects.requireNonNull(readDecimal(data, "f162")).divide(new BigDecimal(100));
-            fd.pb = Objects.requireNonNull(readDecimal(data, "f167")).divide(new BigDecimal(100));
+            fd.peTtm = readDecimal(data, "f162").divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
+            fd.pb = readDecimal(data, "f167").divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
             fd.roe = readDecimal(data, "f173");
             fd.grossMargin = readDecimal(data, "f186");
             fd.netMargin = readDecimal(data, "f187");
