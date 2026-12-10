@@ -47,7 +47,9 @@ public final class TechnicalIndicators {
         out.add(seed);
         for (int i = period; i < values.size(); i++) {
             BigDecimal prev = out.get(out.size() - 1);
-            BigDecimal cur = values.get(i).multiply(alpha).add(prev.multiply(BigDecimal.ONE.subtract(alpha)));
+            // alpha 是循环小数，递推必须逐轮截断精度，否则小数位无限膨胀
+            BigDecimal cur = values.get(i).multiply(alpha).add(prev.multiply(BigDecimal.ONE.subtract(alpha)))
+                    .setScale(8, RoundingMode.HALF_UP);
             out.add(cur);
         }
         return out;
@@ -134,7 +136,7 @@ public final class TechnicalIndicators {
             variance = variance.add(diff.multiply(diff));
         }
         double std = Math.sqrt(variance.divide(BigDecimal.valueOf(period), 10, RoundingMode.HALF_UP).doubleValue());
-        BigDecimal stdDev = BigDecimal.valueOf(std);
+        BigDecimal stdDev = BigDecimal.valueOf(std).setScale(8, RoundingMode.HALF_UP);
         BigDecimal width = stdDev.multiply(BigDecimal.valueOf(mult));
         return new BollResult(mid.add(width), mid, mid.subtract(width));
     }
