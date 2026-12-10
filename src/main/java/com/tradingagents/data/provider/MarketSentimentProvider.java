@@ -5,6 +5,7 @@ import com.tradingagents.data.entity.MarketSentimentDaily;
 import com.tradingagents.data.repository.MarketSentimentDailyRepository;
 import com.tradingagents.data.util.JsonHttpClient;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
@@ -38,9 +39,13 @@ public class MarketSentimentProvider {
                     + "&fields=f3,f14";
 
     private final MarketSentimentDailyRepository sentimentRepo;
+    /** 情绪数据新鲜度阈值（自然日），与 K 线 kline-stale-days 同口径 */
+    private final int sentimentStaleDays;
 
-    public MarketSentimentProvider(MarketSentimentDailyRepository sentimentRepo) {
+    public MarketSentimentProvider(MarketSentimentDailyRepository sentimentRepo,
+                                   @Value("${trading.data.sentiment-stale-days:4}") int sentimentStaleDays) {
         this.sentimentRepo = sentimentRepo;
+        this.sentimentStaleDays = sentimentStaleDays;
     }
 
     // ===== 查询 (MarketSentimentController) =====
@@ -103,10 +108,19 @@ public class MarketSentimentProvider {
         if (latest == null) {
             // 尝试现场同步一次
             latest = syncTodaySentiment();
+        } else if (isStale(latest)) {
+            // 库内数据陈旧（节假日/同步缺漏）→ 现场补拉今日；补拉失败沿用旧数据并在上下文标注
+            MarketSentimentDaily synced = syncTodaySentiment();
+            if (synced != null) {
+                latest = synced;
+            }
         }
         if (latest == null) return null;
 
         StringBuilder sb = new StringBuilder("=== 全市场情绪 ===\n");
+        if (isStale(latest)) {
+            sb.append("注意: 数据截至 ").append(latest.getTradeDate()).append("，可能陈旧，请谨慎参考\n");
+        }
         sb.append("交易日: ").append(latest.getTradeDate()).append("\n");
         sb.append("上涨: ").append(latest.getUpCount() == null ? "-" : latest.getUpCount())
                 .append(" | 下跌: ").append(latest.getDownCount() == null ? "-" : latest.getDownCount())
@@ -167,6 +181,12 @@ public class MarketSentimentProvider {
     }
 
     // ===== 内部实现 =====
+
+    /** 库内最新情绪行是否早于新鲜度阈值（自然日） */
+    private boolean isStale(MarketSentimentDaily latest) {
+        return latest.getTradeDate() != null
+                && latest.getTradeDate().isBefore(LocalDate.now().minusDays(sentimentStaleDays));
+    }
 
     /**
      * 拉取全市场涨/跌/平家数 (沪 1.000001 + 深 0.399001 + 北 0.899050)
