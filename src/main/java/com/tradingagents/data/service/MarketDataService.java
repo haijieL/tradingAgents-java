@@ -295,9 +295,9 @@ public class MarketDataService {
         StringBuilder sb = new StringBuilder();
         sb.append("=== 多级别K线数据 (").append(code).append(") ===\n\n");
 
-        sb.append("### 日线 (最近").append(daily.size()).append("个交易日)\n");
-        sb.append("日期 | 开盘 | 最高 | 最低 | 收盘 | 涨跌幅% | 成交量(手)\n");
         int dailyLimit = Math.min(daily.size(), 30);
+        sb.append("### 日线 (最近").append(dailyLimit).append("个交易日)\n");
+        sb.append("日期 | 开盘 | 最高 | 最低 | 收盘 | 涨跌幅% | 成交量(手)\n");
         for (int i = daily.size() - dailyLimit; i < daily.size(); i++) {
             KlineDaily k = daily.get(i);
             sb.append(k.getTradeDate()).append(" | ").append(k.getOpen()).append(" | ")
