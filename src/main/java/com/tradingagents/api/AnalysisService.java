@@ -141,7 +141,7 @@ public class AnalysisService {
         reportRepository.save(report);
 
         try {
-            AgentState state = restoreState(report);
+            AgentState state = restoreState(report, eventListener);
             int resumeStage = getResumeStageIndex(report.getStage(), state.getEnabledAgents());
 
             log.info("Resuming analysis for {} from stage {} (index={})",
@@ -358,7 +358,7 @@ public class AnalysisService {
         state.setEnabledAgents(request.enabledAgents());
 
         // 2-9. 行情/消息面/基本面/风控/情绪/宏观上下文（与 resume 共用同一装载器）
-        loadMarketContexts(state, code, stockInfo.getName(), days);
+        loadMarketContexts(state, code, stockInfo.getName(), days, listener);
 
         // 10. RAG经验记忆召回 (动态情境query + 两层召回: 同股票经验 + 跨股票教训)
         try {
@@ -379,9 +379,11 @@ public class AnalysisService {
 
     /**
      * 市场/消息面/基本面上下文装载——首跑与 resume 共用同一口径：同一批数据源、同一构建函数。
-     * 各数据源独立容错：单个源失败仅 warn 跳过，不中断装载。
+     * 各数据源独立容错：单个源失败仅影响本项，上下文键写占位文本（模板条件段渲染失败说明而非静默缺失），
+     * listener 可用时补发 DATA_WARNING。
      */
-    private void loadMarketContexts(AgentState state, String code, String stockName, int days) {
+    private void loadMarketContexts(AgentState state, String code, String stockName, int days,
+                                    Consumer<GraphEvent> listener) {
         String secid = EastmoneyDataProvider.toSecid(code);
 
         // 多级别K线上下文 (日线+周线+月线)
@@ -404,7 +406,7 @@ public class AnalysisService {
                 log.info("News context loaded for {}: {} chars", code, newsContext.length());
             }
         } catch (Exception e) {
-            log.warn("Failed to fetch news for {}: {}", code, e.getMessage());
+            dataSourceFailed(state, listener, code, "新闻", e.getMessage(), StateKeys.NEWS_CONTEXT);
         }
 
         // 基本面数据 (估值+财务指标) + 风控数据 — 同一份快照复用, 单次装载只请求东财一次
@@ -424,9 +426,13 @@ public class AnalysisService {
                 if (riskContext != null) {
                     state.putContext(StateKeys.RISK_DATA, riskContext);
                 }
+            } else {
+                dataSourceFailed(state, listener, code, "基本面", "接口无数据",
+                        StateKeys.FUNDAMENTAL_DATA, StateKeys.RISK_DATA);
             }
         } catch (Exception e) {
-            log.warn("Failed to fetch fundamental/risk data for {}: {}", code, e.getMessage());
+            dataSourceFailed(state, listener, code, "基本面/风控", e.getMessage(),
+                    StateKeys.FUNDAMENTAL_DATA, StateKeys.RISK_DATA);
         }
 
         // 全市场情绪数据 (涨跌家数) + 板块数据
@@ -435,20 +441,28 @@ public class AnalysisService {
             if (sentimentContext != null) {
                 state.putContext(StateKeys.MARKET_SENTIMENT_CONTEXT, sentimentContext);
                 log.info("Market sentiment context loaded");
+            } else {
+                dataSourceFailed(state, listener, code, "市场情绪", "无可用数据", StateKeys.MARKET_SENTIMENT_CONTEXT);
             }
             String sectorContext = sentimentProvider.buildSectorContext(industry);
             if (sectorContext != null) {
                 state.putContext(StateKeys.SECTOR_CONTEXT, sectorContext);
             }
         } catch (Exception e) {
-            log.warn("Failed to fetch market sentiment: {}", e.getMessage());
+            dataSourceFailed(state, listener, code, "市场情绪/板块", e.getMessage(),
+                    StateKeys.MARKET_SENTIMENT_CONTEXT, StateKeys.SECTOR_CONTEXT);
         }
 
         // 大盘指数近期走势
         try {
-            state.putContext(StateKeys.INDEX_TREND_CONTEXT, tencentProvider.buildIndexTrendContext());
+            String indexContext = tencentProvider.buildIndexTrendContext();
+            if (indexContext != null) {
+                state.putContext(StateKeys.INDEX_TREND_CONTEXT, indexContext);
+            } else {
+                dataSourceFailed(state, listener, code, "大盘指数", "无数据", StateKeys.INDEX_TREND_CONTEXT);
+            }
         } catch (Exception e) {
-            log.warn("Failed to fetch index trends: {}", e.getMessage());
+            dataSourceFailed(state, listener, code, "大盘指数", e.getMessage(), StateKeys.INDEX_TREND_CONTEXT);
         }
 
         // 财联社宏观快讯 (24h 全量，供消息面 Agent 做宏观大势分析)
@@ -459,7 +473,20 @@ public class AnalysisService {
                 log.info("Macro news context loaded ({} chars)", macroNewsContext.length());
             }
         } catch (Exception e) {
-            log.warn("Failed to fetch CLS macro news: {}", e.getMessage());
+            dataSourceFailed(state, listener, code, "宏观快讯", e.getMessage(), StateKeys.MACRO_NEWS_CONTEXT);
+        }
+    }
+
+    /** 数据源失败兜底：上下文键写占位文本（模板 {{if}} 段渲染失败说明而非静默缺失），listener 可用时补发 DATA_WARNING */
+    private void dataSourceFailed(AgentState state, Consumer<GraphEvent> listener, String code,
+                                  String item, String reason, String... contextKeys) {
+        String placeholder = "（本项数据获取失败：" + (reason == null || reason.isBlank() ? "原因未知" : reason) + "）";
+        for (String key : contextKeys) {
+            state.putContext(key, placeholder);
+        }
+        log.warn("[{}] {} 数据获取失败: {}", code, item, reason);
+        if (listener != null) {
+            listener.accept(GraphEvent.warning(code, item + "获取失败，本项分析将缺少该数据"));
         }
     }
 
@@ -493,7 +520,7 @@ public class AnalysisService {
     }
 
     @SuppressWarnings("unchecked")
-    private AgentState restoreState(AnalysisReport report) {
+    private AgentState restoreState(AnalysisReport report, Consumer<GraphEvent> listener) {
         AgentState state = new AgentState(report.getStockCode());
         state.setStockName(report.getStockName());
 
@@ -540,7 +567,7 @@ public class AnalysisService {
         }
 
         // 重新加载数据上下文 (数据可能已更新)——与首跑共用同一装载器、同一口径
-        loadMarketContexts(state, report.getStockCode(), report.getStockName(), RESUME_KLINE_DAYS);
+        loadMarketContexts(state, report.getStockCode(), report.getStockName(), RESUME_KLINE_DAYS, listener);
 
         return state;
     }
