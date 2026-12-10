@@ -76,9 +76,7 @@ final class B1PromptTemplateFixtures {
     static final String ANALYST_FUNDAMENTAL = """
             股票：{{stock_name}}（{{stock_code}}）
 
-            {{if(fundamental_data)}}=== 基本面数据 ===
-
-            {{fundamental_data}}
+            {{if(fundamental_data)}}{{fundamental_data}}
 
             {{endif}}""";
 

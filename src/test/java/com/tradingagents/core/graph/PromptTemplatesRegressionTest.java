@@ -194,7 +194,11 @@ class PromptTemplatesRegressionTest {
                 appendContext(sb, data, StateKeys.NEWS_CONTEXT, "=== 新闻数据 ===");
             }
             case "ANALYST_FUNDAMENTAL" -> {
-                appendContext(sb, data, StateKeys.FUNDAMENTAL_DATA, "=== 基本面数据 ===");
+                // 基本面上下文文本自带「=== 基本面数据 ===」标题，直接拼接不另加标题
+                Object fundamentalData = data.get(StateKeys.FUNDAMENTAL_DATA);
+                if (fundamentalData != null && !fundamentalData.toString().isBlank()) {
+                    sb.append(fundamentalData).append("\n\n");
+                }
             }
             case "DEBATE" -> {
                 sb.append("=== 四份独立研报 ===\n\n");
