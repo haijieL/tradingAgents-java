@@ -1,11 +1,14 @@
 package com.tradingagents.chat.tool;
 
 import com.tradingagents.data.service.MarketDataService;
+import com.tradingagents.tools.registry.DataSourceHandling;
+import com.tradingagents.tools.registry.ToolCatalog;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
 @Component
+@ToolCatalog(category = "market", dataSource = DataSourceHandling.PARTIAL)
 public class KlineQueryTool {
 
     private final MarketDataService marketDataService;

@@ -1,6 +1,7 @@
 package com.tradingagents.agent.tools;
 
 import com.tradingagents.data.provider.ClsTelegraphProvider;
+import com.tradingagents.tools.registry.ToolCatalog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.annotation.Tool;
@@ -14,6 +15,7 @@ import java.util.List;
  * 支持分页拉取，每次最多50条
  */
 @Component
+@ToolCatalog(category = "news")
 public class ClsTelegraphTool {
 
     private static final Logger log = LoggerFactory.getLogger(ClsTelegraphTool.class);

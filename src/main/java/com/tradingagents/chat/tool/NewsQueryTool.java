@@ -1,6 +1,7 @@
 package com.tradingagents.chat.tool;
 
 import com.tradingagents.data.provider.ClsTelegraphProvider;
+import com.tradingagents.tools.registry.ToolCatalog;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
@@ -8,6 +9,7 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 
 @Component
+@ToolCatalog(category = "news")
 public class NewsQueryTool {
 
     private final ClsTelegraphProvider clsProvider;

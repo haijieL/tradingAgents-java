@@ -1,11 +1,14 @@
 package com.tradingagents.chat.tool;
 
 import com.tradingagents.memory.AgentMemoryService;
+import com.tradingagents.tools.registry.DataSourceHandling;
+import com.tradingagents.tools.registry.ToolCatalog;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
 @Component
+@ToolCatalog(category = "assistant", online = false, dataSource = DataSourceHandling.LOCAL_ONLY)
 public class MemorySearchTool {
 
     private final AgentMemoryService memoryService;
