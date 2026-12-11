@@ -20,7 +20,7 @@ class ChinaNewsToolTest {
         assertThat(ChinaNewsTool.companyAliases("贵州茅台"))
                 .containsExactly("贵州茅台", "茅台");
 
-        // CN 对每个后缀独立 endswith 判定（不递归剥离）：
+        // 每个后缀独立 endswith 判定（不递归剥离）：
         // 「…股份有限公司」同时命中「股份有限公司」与「有限公司」两个后缀，产出两个剥壳别名
         List<String> aliases = ChinaNewsTool.companyAliases("宁德时代科技股份有限公司");
         assertThat(aliases).containsExactly(

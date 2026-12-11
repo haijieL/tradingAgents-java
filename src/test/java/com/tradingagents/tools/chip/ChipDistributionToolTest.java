@@ -40,7 +40,7 @@ class ChipDistributionToolTest {
     void emptyBarsReturnsReadableFailure() {
         when(eastmoney.fetchKlinesBySecid(anyString(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(List.of());
-        String out = tool.get_chip_distribution("000001", "2026-12-10");
+        String out = tool.getChipDistribution("000001", "2026-12-10");
         assertThat(out)
                 .startsWith("❌ 无法获取 000001 的筹码分布数据（2026-12-10）。")
                 .contains("可能原因：数据源不可用、该日期非交易日或股票代码不正确。");
@@ -71,7 +71,7 @@ class ChipDistributionToolTest {
         when(eastmoney.fetchKlinesBySecid(anyString(), anyInt(), anyInt(), anyInt())).thenReturn(bars);
 
         ChipCalculator.ChipMetrics m = ChipCalculator.compute(bars, 11);
-        String out = tool.get_chip_distribution("600519.SH", "2026-12-12");
+        String out = tool.getChipDistribution("600519.SH", "2026-12-12");
 
         assertThat(out).startsWith("## 📊 筹码分布分析 - 600519 (2026-12-12)");
         assertThat(out).contains("**数据来源**: eastmoney");
@@ -92,7 +92,7 @@ class ChipDistributionToolTest {
                 bar(LocalDate.of(2026, 12, 9), 10.0, 10.5, 10.8, 9.9, 2.5),
                 bar(LocalDate.of(2026, 12, 10), 10.5, 11.0, 11.2, 10.4, 2.0));
         when(eastmoney.fetchKlinesBySecid(anyString(), anyInt(), anyInt(), anyInt())).thenReturn(bars);
-        String out = tool.get_chip_distribution("000001", "2026-01-01");
+        String out = tool.getChipDistribution("000001", "2026-01-01");
         assertThat(out).startsWith("## 📊 筹码分布分析 - 000001 (2026-12-10)");
     }
 }

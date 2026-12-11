@@ -80,7 +80,7 @@ class IndexToolsTest {
         when(tencent.fetchKlineDataBySecid(Mockito.matches("(sh|sz)\\d{6}"), anyInt(), anyInt()))
                 .thenAnswer(inv -> dailyBars(end, 70, 3000));
 
-        String out = tools.get_index_data("2026-12-10", 60);
+        String out = tools.getIndexData("2026-12-10", 60);
         assertThat(out)
                 .startsWith("📈 主要指数走势分析\n" + "=".repeat(50))
                 .contains("📅 分析日期: 2026-12-10")
@@ -100,7 +100,7 @@ class IndexToolsTest {
         when(tencent.fetchKlineDataBySecid(Mockito.matches("(sh|sz)\\d{6}"), anyInt(), anyInt()))
                 .thenReturn(List.of()); // 无数据 → 暂无数据行
 
-        String out = tools.get_index_data("2026-12-10", 60);
+        String out = tools.getIndexData("2026-12-10", 60);
         assertThat(out).contains("  上证指数: 暂无数据");
     }
 
@@ -108,11 +108,11 @@ class IndexToolsTest {
     void marketCycleEmitsRuleVerdictAndYearPosition() {
         LocalDate end = LocalDate.of(2026, 12, 10);
         stubShCalendar(end, 10);
-        // 260 根连续上行（≥250 让 MA250 独立取值，否则 CN 降级 MA250=MA120 使多头判定不成立）
+        // 260 根连续上行（≥250 让 MA250 独立取值，否则 MA250 降级为 MA120、多头判定不成立）
         when(tencent.fetchKlineDataBySecid(Mockito.eq("sh000001"), anyInt(), anyInt()))
                 .thenReturn(dailyBars(end, 260, 3000));
 
-        String out = tools.identify_market_cycle("2026-12-10");
+        String out = tools.identifyMarketCycle("2026-12-10");
         assertThat(out)
                 .contains("🔄 市场周期判断")
                 .contains("🎯 规则识别区间: 价格位于多头排列区间 🐂")
@@ -128,7 +128,7 @@ class IndexToolsTest {
         when(tencent.fetchKlineDataBySecid(Mockito.eq("sh000001"), anyInt(), anyInt()))
                 .thenReturn(dailyBars(LocalDate.of(2026, 12, 10), 30, 3000));
 
-        String out = tools.identify_market_cycle("2026-12-10");
+        String out = tools.identifyMarketCycle("2026-12-10");
         assertThat(out).contains("⚠️ 数据不足，无法判断市场周期");
     }
 
@@ -152,7 +152,7 @@ class IndexToolsTest {
         }
         when(tencent.fetchKlineDataBySecid(Mockito.anyString(), anyInt(), anyInt())).thenReturn(bars);
 
-        String out = tools.get_index_technical("2026-12-10", 60);
+        String out = tools.getIndexTechnical("2026-12-10", 60);
         assertThat(out)
                 .contains("📉 指数技术指标分析")
                 .contains("【上证指数 技术指标】")
@@ -193,7 +193,7 @@ class IndexToolsTest {
                     return falling;
                 });
 
-        String out = tools.get_sector_data("600519", "2026-12-10", 20);
+        String out = tools.getSectorData("600519", "2026-12-10", 20);
         assertThat(out)
                 .startsWith("📊 板块表现分析报告")
                 .contains("🎯 目标股票: 600519")
@@ -212,7 +212,7 @@ class IndexToolsTest {
     void sectorDataFailsWithoutIndustry() {
         stubShCalendar(LocalDate.of(2026, 12, 10), 10);
         when(stockRepo.findById("600519")).thenReturn(Optional.empty());
-        String out = tools.get_sector_data("600519", "2026-12-10", 20);
+        String out = tools.getSectorData("600519", "2026-12-10", 20);
         assertThat(out).isEqualTo("⚠️ 无法获取股票 600519 的行业信息");
     }
 
@@ -223,7 +223,7 @@ class IndexToolsTest {
         when(tencent.fetchKlineDataBySecid(Mockito.matches("(sh|sz)\\d{6}"), anyInt(), anyInt()))
                 .thenAnswer(inv -> dailyBars(LocalDate.of(2026, 12, 10), 8, 3000));
 
-        String out = tools.get_china_market_overview("2026-12-12");
+        String out = tools.getChinaMarketOverview("2026-12-12");
         assertThat(out)
                 .startsWith("# 中国市场概览\n**分析基准日期**: 2026-12-12（请求日期：2026-12-12，实际使用：2026-12-10）")
                 .contains("## 📉 主要指数表现")
@@ -252,7 +252,7 @@ class IndexToolsTest {
                 120000L, 119000L, BigDecimal.valueOf(0.30), BigDecimal.valueOf(2.10),
                 BigDecimal.valueOf(3.3e13), BigDecimal.valueOf(5.0e11)));
 
-        String out = tools.get_market_breadth("2026-12-10");
+        String out = tools.getMarketBreadth("2026-12-10");
         assertThat(out)
                 .contains("📊 市场宽度分析")
                 .contains("【市场规模】")
@@ -278,7 +278,7 @@ class IndexToolsTest {
                 BigDecimal.valueOf(3.3e13), BigDecimal.valueOf(5.0e11)));
         when(snapshot.fetch("0.399006")).thenReturn(null); // 创业板指无快照 → 暂无快照数据
 
-        String out = tools.get_market_environment("2026-12-10");
+        String out = tools.getMarketEnvironment("2026-12-10");
         assertThat(out)
                 .contains("🌐 市场环境评估")
                 .contains("【指数运行快照】")

@@ -7,6 +7,7 @@ import org.mockito.MockedStatic;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -20,11 +21,21 @@ class ClsTelegraphProviderTest {
 
     /** roll_data 行: 第一行 level=S 其余 level=C，content 带 HTML 供 stripHtml 验证 */
     private static JsonNode rollJson(int... ctimes) throws Exception {
+        long[] times = new long[ctimes.length];
+        for (int i = 0; i < ctimes.length; i++) {
+            times[i] = ctimes[i];
+        }
+        return rollJson(null, times);
+    }
+
+    /** roll_data 行，level 逐行指定（levels 为 null 时沿用首行 S 其余 C 的旧约定） */
+    private static JsonNode rollJson(String[] levels, long... ctimes) throws Exception {
         StringBuilder rows = new StringBuilder();
         for (int i = 0; i < ctimes.length; i++) {
             if (i > 0) rows.append(',');
+            String level = levels == null ? (i == 0 ? "S" : "C") : levels[i];
             rows.append("{\"ctime\":").append(ctimes[i])
-                    .append(",\"level\":\"").append(i == 0 ? "S" : "C").append("\",")
+                    .append(",\"level\":\"").append(level).append("\",")
                     .append("\"content\":\"<b>快讯</b>&nbsp;第").append(ctimes[i]).append("条\"}");
         }
         return JsonHttpClient.mapper().readTree("{\"errno\":0,\"data\":{\"roll_data\":[" + rows + "]}}");
@@ -108,6 +119,106 @@ class ClsTelegraphProviderTest {
         try (MockedStatic<JsonHttpClient> http = mockStatic(JsonHttpClient.class)) {
             http.when(() -> JsonHttpClient.getJson(anyString())).thenReturn(signError);
             assertThat(provider.fetchTelegraphs(20)).isEmpty();
+        }
+    }
+
+    @Test
+    void last24hWindowStopsAtCutoffBoundary() throws Exception {
+        long now = Instant.now().getEpochSecond();
+        long cutoff = now - 24 * 3600;
+        JsonNode page1 = rollJson(new String[]{"B", "C", "B"}, now - 60, now - 120, now - 180);
+        JsonNode page2 = rollJson(new String[]{"C", "C"}, cutoff - 60, cutoff - 120);
+        List<String> urls = new ArrayList<>();
+        try (MockedStatic<JsonHttpClient> http = mockStatic(JsonHttpClient.class)) {
+            http.when(() -> JsonHttpClient.getJson(anyString())).thenAnswer(inv -> {
+                urls.add(inv.getArgument(0));
+                return urls.size() == 1 ? page1 : page2;
+            });
+
+            List<ClsTelegraphProvider.TelegraphItem> items = provider.fetchTelegraphsLast24h();
+
+            assertThat(items).hasSize(3);
+            assertThat(urls).hasSize(2);
+            assertThat(urls.get(0)).contains("rn=50");
+            assertThat(urls.get(1)).contains("last_time=" + (now - 180));
+        }
+    }
+
+    @Test
+    void last24hWindowStopsAtPageGuard() throws Exception {
+        long newest = Instant.now().getEpochSecond() - 60;
+        JsonNode[] pages = new JsonNode[26];
+        for (int p = 0; p < pages.length; p++) {
+            long[] ctimes = new long[50];
+            for (int i = 0; i < 50; i++) {
+                ctimes[i] = newest - (p * 50L + i) * 60;
+            }
+            pages[p] = rollJson((String[]) null, ctimes);
+        }
+        List<String> urls = new ArrayList<>();
+        try (MockedStatic<JsonHttpClient> http = mockStatic(JsonHttpClient.class)) {
+            http.when(() -> JsonHttpClient.getJson(anyString())).thenAnswer(inv -> {
+                urls.add(inv.getArgument(0));
+                return pages[urls.size() - 1];
+            });
+
+            List<ClsTelegraphProvider.TelegraphItem> items = provider.fetchTelegraphsLast24h();
+
+            assertThat(urls).hasSize(24);
+            assertThat(items).hasSize(1200);
+        }
+    }
+
+    @Test
+    void macroContextMarksImportantSectionAndLatestTail() throws Exception {
+        long now = Instant.now().getEpochSecond();
+        String[] levels = new String[29];
+        long[] ctimes = new long[29];
+        for (int i = 0; i < 28; i++) {
+            levels[i] = (i % 9 == 0) ? "B" : "C";
+            ctimes[i] = now - (i + 1) * 60L;
+        }
+        // 末行落在 24h 窗口外：翻页应在页内触界即停，单页取全
+        levels[28] = "C";
+        ctimes[28] = now - 25 * 3600L;
+        JsonNode page = rollJson(levels, ctimes);
+        try (MockedStatic<JsonHttpClient> http = mockStatic(JsonHttpClient.class)) {
+            http.when(() -> JsonHttpClient.getJson(anyString())).thenReturn(page);
+
+            String context = provider.buildMacroNewsContext();
+
+            assertThat(context).startsWith("=== 财联社24小时快讯 (宏观大势) ===");
+            // 28 条中 i=0/9/18/27 为 B 级 → 4 条重要
+            assertThat(context.split("【重要】\\[", -1)).hasSize(5);
+            assertThat(context).contains("共 28 条（近24小时），其中重要 4 条");
+            int latestAt = context.indexOf("最新动态:");
+            assertThat(context.indexOf("【重要】")).isLessThan(latestAt);
+            // 尾部只放普通快讯且截到 20 条
+            String tail = context.substring(latestAt);
+            assertThat(tail.split("\n\\[", -1)).hasSize(21);
+        }
+    }
+
+    @Test
+    void macroContextNotesWhenNoImportantItems() throws Exception {
+        long now = Instant.now().getEpochSecond();
+        JsonNode page = rollJson(new String[]{"C", "C", "C"}, now - 60, now - 120, now - 25 * 3600L);
+        try (MockedStatic<JsonHttpClient> http = mockStatic(JsonHttpClient.class)) {
+            http.when(() -> JsonHttpClient.getJson(anyString())).thenReturn(page);
+
+            String context = provider.buildMacroNewsContext();
+
+            assertThat(context).contains("（近24小时无重要级快讯）");
+            assertThat(context).contains("共 2 条（近24小时），其中重要 0 条");
+        }
+    }
+
+    @Test
+    void macroContextReturnsNullWhenFetchFails() {
+        try (MockedStatic<JsonHttpClient> http = mockStatic(JsonHttpClient.class)) {
+            http.when(() -> JsonHttpClient.getJson(anyString()))
+                    .thenThrow(new RuntimeException("connection reset"));
+            assertThat(provider.buildMacroNewsContext()).isNull();
         }
     }
 

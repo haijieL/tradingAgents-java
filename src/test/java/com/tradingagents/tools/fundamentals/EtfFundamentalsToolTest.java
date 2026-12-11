@@ -65,20 +65,20 @@ class EtfFundamentalsToolTest {
 
     @Test
     void rejectsNonSixDigitCode() {
-        assertThat(tool.get_etf_fundamentals("abc", null, null, null))
+        assertThat(tool.getEtfFundamentals("abc", null, null, null))
                 .isEqualTo("❌ 无效的 ETF 代码: abc，请输入 6 位数字（如 510050、159919）");
     }
 
     @Test
     void rejectsNonEtfPrefix() {
-        assertThat(tool.get_etf_fundamentals("600519", null, null, null))
+        assertThat(tool.getEtfFundamentals("600519", null, null, null))
                 .isEqualTo("❌ 600519 不是 ETF 代码。ETF 代码通常为 50/51/52 开头（沪市）或 15/16 开头（深市）");
     }
 
     @Test
     void reportMatchesCnTemplate() {
         stubHappyPath();
-        String out = tool.get_etf_fundamentals("510300", null, null, "2026-12-11");
+        String out = tool.getEtfFundamentals("510300", null, null, "2026-12-11");
 
         String premium = String.format(Locale.US, "%.4f", (4.067 / 4.0932 - 1) * 100);
         assertThat(out)
@@ -123,7 +123,7 @@ class EtfFundamentalsToolTest {
     @Test
     void recentTrendShowsLatestFiveAscending() {
         stubHappyPath();
-        String out = tool.get_etf_fundamentals("510300", null, null, "2026-12-11");
+        String out = tool.getEtfFundamentals("510300", null, null, "2026-12-11");
         int first = out.indexOf("- 2026-12-08: 收盘 4.089, 涨跌幅 0.49%");
         int last = out.indexOf("- 2026-12-11: 收盘 4.067, 涨跌幅 -0.64%");
         assertThat(first).isGreaterThan(0);
@@ -138,7 +138,7 @@ class EtfFundamentalsToolTest {
         when(etf.overview("510300")).thenReturn(Map.of());
         when(eastmoney.fetchKlinesBySecid(anyString(), anyInt(), anyInt())).thenReturn(List.of());
 
-        String out = tool.get_etf_fundamentals("510300", null, null, null);
+        String out = tool.getEtfFundamentals("510300", null, null, null);
         assertThat(out)
                 .contains("## 当前行情\n⚠️ 未能获取实时数据，请检查网络或数据源。")
                 .contains("## 近期走势\n⚠️ 未能获取历史数据。");
@@ -147,7 +147,7 @@ class EtfFundamentalsToolTest {
     @Test
     void normalizesSymbolWithSuffixAndPrefix() {
         stubHappyPath();
-        String out = tool.get_etf_fundamentals("SH510300", null, null, null);
+        String out = tool.getEtfFundamentals("SH510300", null, null, null);
         assertThat(out).startsWith("# SH510300 ETF 基本面分析数据");
         Mockito.verify(etf).quote(eq("510300"));
     }

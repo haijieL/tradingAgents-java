@@ -84,7 +84,7 @@ class FundFlowToolsTest {
     void northFlowEmitsDegradationWhenSnapshotUnavailable() {
         resolveTo(EFFECTIVE, EFFECTIVE);
         when(north.fetch()).thenReturn(null);
-        String out = tools.get_north_flow(EFFECTIVE, null);
+        String out = tools.getNorthFlow(EFFECTIVE, null);
         assertThat(out)
                 .contains("💰 北向资金流向分析")
                 .contains("📅 日期: " + EFFECTIVE)
@@ -96,7 +96,7 @@ class FundFlowToolsTest {
         resolveTo(EFFECTIVE, EFFECTIVE);
         when(north.fetch()).thenReturn(new EastmoneyNorthFlowProvider.NorthFlowSnapshot(
                 BigDecimal.valueOf(10000), BigDecimal.valueOf(-20000)));
-        String out = tools.get_north_flow(EFFECTIVE, null);
+        String out = tools.getNorthFlow(EFFECTIVE, null);
         assertThat(out)
                 .contains("【今日北向资金】")
                 .contains("  • 沪股通: 1.00 亿元")
@@ -108,7 +108,7 @@ class FundFlowToolsTest {
     void northFlowAppendsRollbackLineWhenDateSwitched() {
         resolveTo("2026-12-08", "2026-12-05");
         when(north.fetch()).thenReturn(null);
-        String out = tools.get_north_flow("2026-12-08", null);
+        String out = tools.getNorthFlow("2026-12-08", null);
         assertThat(out).contains("说明: 输入日期 2026-12-08 无可用数据，已切换到最近交易日 2026-12-05");
     }
 
@@ -142,7 +142,7 @@ class FundFlowToolsTest {
             return row(dates.get(i), ExchangeMarginProvider.BSE, bse[i], rq[i] / 3, bse[i] + rq[i] / 3);
         });
 
-        String out = tools.get_margin_trading(EFFECTIVE, null);
+        String out = tools.getMarginTrading(EFFECTIVE, null);
         double totalRzye = sse[0] + szse[0] + bse[0];
         double prevRzye = sse[1] + szse[1] + bse[1];
         double firstRzye = sse[4] + szse[4] + bse[4];
@@ -165,7 +165,7 @@ class FundFlowToolsTest {
         when(margin.fetchSzse(Mockito.any())).thenReturn(null);
         when(margin.fetchBse(Mockito.any())).thenReturn(null);
 
-        String out = tools.get_margin_trading(EFFECTIVE, null);
+        String out = tools.getMarginTrading(EFFECTIVE, null);
         assertThat(out)
                 .contains("【数据完整性】")
                 .contains("  • 数据状态: 请求交易日无记录")
@@ -184,7 +184,7 @@ class FundFlowToolsTest {
         when(margin.fetchSzse(Mockito.any())).thenReturn(null);
         when(margin.fetchBse(Mockito.any())).thenReturn(null);
 
-        String out = tools.get_margin_trading(EFFECTIVE, null);
+        String out = tools.getMarginTrading(EFFECTIVE, null);
         assertThat(out)
                 .contains("  • 数据状态: 不完整")
                 .contains("  • 已返回交易所: 上交所")
@@ -201,7 +201,7 @@ class FundFlowToolsTest {
         when(margin.fetchSzse(Mockito.any())).thenReturn(null);
         when(margin.fetchBse(Mockito.any())).thenReturn(null);
 
-        String out = tools.get_margin_trading("2020-06-01", null);
+        String out = tools.getMarginTrading("2020-06-01", null);
         assertThat(out).contains("  • 缺失交易所: 深交所");
         assertThat(out).doesNotContain("北交所");
     }
@@ -230,7 +230,7 @@ class FundFlowToolsTest {
             return row(dates.get(i), ExchangeMarginProvider.BSE, 10, 10, 20);
         });
 
-        String out = tools.get_margin_trading(EFFECTIVE, null);
+        String out = tools.getMarginTrading(EFFECTIVE, null);
         assertThat(out)
                 .contains("【字段一致性检查】")
                 .contains("  • ⚠️ 单日融资变化与当前余额相比波动过大")
@@ -254,7 +254,7 @@ class FundFlowToolsTest {
         when(pools.dtPool(Mockito.any())).thenReturn(new EastmoneyLimitPoolProvider.LimitPool(1, List.of(
                 new EastmoneyLimitPoolProvider.PoolRow("000004", "某某", 0))));
 
-        String out = tools.get_limit_stats(EFFECTIVE);
+        String out = tools.getLimitStats(EFFECTIVE);
         assertThat(out)
                 .contains("📈 涨跌停与涨跌家数分析")
                 .contains("  • 上涨: 100 家 (62.5%)")
@@ -278,7 +278,7 @@ class FundFlowToolsTest {
         when(pools.ztPool(Mockito.any())).thenReturn(null);
         when(pools.dtPool(Mockito.any())).thenReturn(null);
 
-        String out = tools.get_limit_stats(EFFECTIVE);
+        String out = tools.getLimitStats(EFFECTIVE);
         assertThat(out)
                 .contains("⚠️ 暂无涨跌家数数据")
                 .contains("  • 涨跌停明细名单暂不可用，无法确认当日涨停/跌停家数");
@@ -290,7 +290,7 @@ class FundFlowToolsTest {
         when(pools.ztPool(Mockito.any())).thenReturn(new EastmoneyLimitPoolProvider.LimitPool(0, List.of()));
         when(pools.dtPool(Mockito.any())).thenReturn(null);
 
-        String out = tools.get_limit_stats(EFFECTIVE);
+        String out = tools.getLimitStats(EFFECTIVE);
         assertThat(out).contains("⚠️ 暂无涨跌家数数据");
         assertThat(out).doesNotContain("【涨跌停统计】");
     }
@@ -303,17 +303,17 @@ class FundFlowToolsTest {
 
         when(breadth.snapshotDistribution()).thenReturn(new EastmoneyBreadthProvider.BreadthStats(
                 100, 100, 10, 40, 40, 40, 40));
-        assertThat(tools.get_limit_stats(EFFECTIVE))
+        assertThat(tools.getLimitStats(EFFECTIVE))
                 .contains("  • 涨跌幅居前个股数量接近 📉");
 
         when(breadth.snapshotDistribution()).thenReturn(new EastmoneyBreadthProvider.BreadthStats(
                 100, 100, 10, 90, 20, 40, 40));
-        assertThat(tools.get_limit_stats(EFFECTIVE))
+        assertThat(tools.getLimitStats(EFFECTIVE))
                 .contains("  • 涨幅居前个股数量多于跌幅居前个股 📊");
 
         when(breadth.snapshotDistribution()).thenReturn(new EastmoneyBreadthProvider.BreadthStats(
                 100, 100, 10, 20, 20, 90, 40));
-        assertThat(tools.get_limit_stats(EFFECTIVE))
+        assertThat(tools.getLimitStats(EFFECTIVE))
                 .contains("  • 跌幅居前个股数量明显多于涨幅居前个股 ⚠️");
     }
 }

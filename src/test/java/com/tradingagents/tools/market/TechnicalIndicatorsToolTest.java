@@ -50,7 +50,7 @@ class TechnicalIndicatorsToolTest {
     void emptyBarsReturnsReadableFailure() {
         when(eastmoney.fetchKlinesBySecid(anyString(), anyInt(), anyInt(), anyInt()))
                 .thenReturn(List.of());
-        String out = tool.get_technical_indicators("000001", "macd", null, null);
+        String out = tool.getTechnicalIndicators("000001", "macd", null, null);
         assertThat(out).isEqualTo("❌ 无法获取股票 000001 的历史数据，无法计算技术指标。");
     }
 
@@ -61,7 +61,7 @@ class TechnicalIndicatorsToolTest {
         String end = bars.get(bars.size() - 1).tradeDate().toString();
         String start = LocalDate.parse(end).minusDays(365).toString();
 
-        String out = tool.get_technical_indicators("600519.SH", "macd,kdj,rsi_14,boll,boll_ub,boll_lb,unknown_x",
+        String out = tool.getTechnicalIndicators("600519.SH", "macd,kdj,rsi_14,boll,boll_ub,boll_lb,unknown_x",
                 "2026-10-01", end);
 
         assertThat(out)
@@ -92,7 +92,7 @@ class TechnicalIndicatorsToolTest {
     void kdjShorthandUsesDefaultWindowAndSymbolStripped() {
         List<KlineRecord> bars = risingBars();
         when(eastmoney.fetchKlinesBySecid(anyString(), anyInt(), anyInt(), anyInt())).thenReturn(bars);
-        String out = tool.get_technical_indicators("600519.SH", "kdj", null, null);
+        String out = tool.getTechnicalIndicators("600519.SH", "kdj", null, null);
         assertThat(out)
                 .contains("- **kdjk**: ")
                 .contains("- **kdjd**: ")

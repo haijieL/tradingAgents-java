@@ -10,7 +10,7 @@ class EastmoneyBreadthProviderTest {
 
     @Test
     void aggregatesBucketsWithCnBoundaries() {
-        // 分档边界与 CN get_daily_stats 一致：>=5 / [3,5) / <=-5 / (-5,-3]
+        // 分档边界：>=5 / [3,5) / <=-5 / (-5,-3]
         List<Double> page1 = List.of(6.0, 5.0, 4.0, 3.0, -3.0, -5.0, -6.0, 0.0);
         EastmoneyBreadthProvider provider = new EastmoneyBreadthProvider() {
             @Override

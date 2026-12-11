@@ -11,8 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
 /**
- * 黄金用例数值来自原 JS（akshare stock_cyq_em 内嵌 CYQCalculator）在 node 中的实跑输出，
- * 用于锁定移植的逐位一致性（含一字板/零换手/分位截断等分支）。
+ * 黄金用例数值取自东财 CYQCalculator 原始 JS 的实跑输出，逐位锁定实现
+ *（覆盖一字板/零换手/分位截断分支）。
  */
 class ChipCalculatorTest {
 

@@ -14,7 +14,7 @@ class ClsTelegraphToolTest {
         ClsTelegraphProvider provider = Mockito.mock(ClsTelegraphProvider.class);
         ClsTelegraphTool tool = new ClsTelegraphTool(provider);
         when(provider.buildMacroNewsContext()).thenReturn("=== 财联社24小时快讯 (宏观大势) ===\n快讯正文");
-        assertThat(tool.get_macro_news())
+        assertThat(tool.getMacroNews())
                 .startsWith("=== 财联社24小时快讯 (宏观大势) ===")
                 .endsWith("快讯正文");
     }
@@ -24,6 +24,6 @@ class ClsTelegraphToolTest {
         ClsTelegraphProvider provider = Mockito.mock(ClsTelegraphProvider.class);
         ClsTelegraphTool tool = new ClsTelegraphTool(provider);
         when(provider.buildMacroNewsContext()).thenReturn(null);
-        assertThat(tool.get_macro_news()).isEqualTo("⚠️ 暂无宏观快讯数据（数据源暂不可用）");
+        assertThat(tool.getMacroNews()).isEqualTo("⚠️ 暂无宏观快讯数据（数据源暂不可用）");
     }
 }
