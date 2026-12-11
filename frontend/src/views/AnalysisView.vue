@@ -67,7 +67,8 @@
     <!-- 执行详情抽屉 -->
     <el-drawer v-model="detailOpen" title="执行详情" size="680px">
       <div class="event-list">
-        <div v-for="(evt, idx) in events" :key="idx" class="event-item">
+        <div v-for="(evt, idx) in timelineEvents" :key="idx"
+             class="event-item" :class="{ 'phase-row': evt.phase }">
           <div class="event-line">
             <span class="event-time">{{ formatTime(evt.timestamp) }}</span>
             <span class="event-node"
@@ -275,6 +276,18 @@ const phaseChips = computed(() => {
   }
   return list
 })
+
+// 执行详情时间线：单节点阶段的屏障事件并入节点行（阶段名即节点名，无「等N个」后缀），
+// 多节点阶段出口屏障不单列，仅保留入口屏障作分组行
+const timelineEvents = computed(() =>
+  events.value
+    .filter(evt => {
+      if (evt.type === 'PHASE_COMPLETE') return false
+      if (evt.type === 'PHASE_START') return / 等\d+个$/.test(evt.nodeName || '')
+      return true
+    })
+    .map(evt => (evt.type === 'PHASE_START' ? { ...evt, phase: true } : evt))
+)
 
 const progressLabel = computed(() => {
   if (result.value) return `分析完成 · ${durationText.value} · ${result.value.totalTokens ?? '-'} tokens`
@@ -488,6 +501,8 @@ onMounted(() => {
 /* 执行详情抽屉 */
 .event-list { display: flex; flex-direction: column; }
 .event-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.event-item.phase-row { border-bottom: none; padding: 14px 0 2px; }
+.event-item.phase-row .event-node { color: var(--text-3); }
 .event-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .event-time { font-size: 12px; color: var(--text-3); min-width: 70px; }
 .event-node { font-size: 13px; font-weight: 500; color: var(--text); }
