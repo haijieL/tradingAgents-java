@@ -1,7 +1,10 @@
 package com.tradingagents.tools.fundamentals;
 
+import com.tradingagents.data.provider.EastmoneyFundamentalProvider.FundamentalData;
 import com.tradingagents.tools.fundamentals.ChinaFundamentalsTool.Metrics;
 import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -168,5 +171,119 @@ class ChinaFundamentalsToolTest {
                 .isEqualTo("招商银行是中国优质的股份制银行，零售银行业务和财富管理业务领先。");
         assertThat(ChinaFundamentalsTool.analyzeIndustry("601318", "保险", "主板"))
                 .isEqualTo("该股票属于保险行业，在主板上市交易。");
+    }
+
+    /** 全字段快照：盈利股形态 */
+    private static FundamentalData fullData() {
+        FundamentalData fd = new FundamentalData();
+        fd.code = "600519";
+        fd.name = "贵州茅台";
+        fd.industry = "白酒Ⅱ";
+        fd.totalMarketCapYi = new BigDecimal("19276.26");
+        fd.operatingRevenueYi = new BigDecimal("1332.84");
+        fd.peStatic = new BigDecimal("23.42");
+        fd.peTtm = new BigDecimal("23.46");
+        fd.pb = new BigDecimal("8.06");
+        fd.roe = new BigDecimal("24.47");
+        fd.roa = new BigDecimal("21.4476392899");
+        fd.grossMargin = new BigDecimal("89.581093798");
+        fd.netMargin = new BigDecimal("50.9404935478");
+        fd.debtToAsset = new BigDecimal("11.9015685357");
+        fd.currentRatio = new BigDecimal("7.186652766903");
+        fd.quickRatio = new BigDecimal("5.550459004164");
+        fd.cashRatio = new BigDecimal("2.240347601531");
+        return fd;
+    }
+
+    private static String report(FundamentalData fd) {
+        return new ChinaFundamentalsTool(null, null).generateFundamentalsReport("600519", fd);
+    }
+
+    @Test
+    void reportFillsEveryFinancialIndicator() {
+        assertThat(report(fullData()))
+                .contains("- **总市值**: 19276.26亿元")
+                .contains("- **市盈率(PE)**: 23.4倍")
+                .contains("- **市盈率TTM(PE_TTM)**: 23.5倍")
+                .contains("- **市净率(PB)**: 8.06倍")
+                // 单期市销率 = 总市值 / 最新报告期营业收入 = 19276.26 / 1332.84
+                .contains("- **市销率(PS)**: 14.46倍")
+                .contains("- **净资产收益率(ROE)**: 24.5%")
+                .contains("- **总资产收益率(ROA)**: 21.4%")
+                .contains("- **毛利率**: 89.6%")
+                .contains("- **净利率**: 50.9%")
+                .contains("- **资产负债率**: 11.9%")
+                .contains("- **流动比率**: 7.19")
+                .contains("- **速动比率**: 5.55")
+                .contains("- **现金比率**: 2.24")
+                // 估值吸引力 5 + PE 23.4(+1.0) + PB 8.06(-0.5)；风险等级按负债率判定
+                .contains("**估值吸引力**: 5.5/10")
+                .contains("**风险等级**: 较低");
+    }
+
+    @Test
+    void scoresUseFilledPeAndDebtRatio() {
+        FundamentalData cheap = fullData();
+        cheap.peStatic = new BigDecimal("12.0");     // <15 → +2.0
+        cheap.pb = new BigDecimal("1.20");           // <1.5 → +1.0
+        cheap.debtToAsset = new BigDecimal("75.0");  // >70 → 较高
+        assertThat(report(cheap))
+                .contains("**估值吸引力**: 8.0/10")
+                .contains("**风险等级**: 较高");
+
+        // 亏损股：PE 非正无效，估值评分只看 PB；负债率缺失时风险等级走行业规则
+        FundamentalData loss = fullData();
+        loss.peStatic = new BigDecimal("-11.83");
+        loss.peTtm = new BigDecimal("-9.56");
+        loss.debtToAsset = null;
+        assertThat(report(loss))
+                .contains("**市盈率(PE)**: N/A")
+                .contains("**市盈率TTM(PE_TTM)**: N/A")
+                .contains("**估值吸引力**: 4.5/10")
+                .contains("**风险等级**: 中等");
+    }
+
+    @Test
+    void missingIndicatorsStayNotAvailable() {
+        // 金融类公司形态：没有流动/速动/现金比率
+        FundamentalData bank = fullData();
+        bank.roa = null;
+        bank.currentRatio = null;
+        bank.quickRatio = null;
+        bank.cashRatio = null;
+        assertThat(report(bank))
+                .contains("**总资产收益率(ROA)**: N/A")
+                .contains("**流动比率**: N/A")
+                .contains("**速动比率**: N/A")
+                .contains("**现金比率**: N/A")
+                .contains("**资产负债率**: 11.9%")
+                .contains("**股息收益率**: N/A");
+    }
+
+    @Test
+    void psFallsBackWhenRevenueOrMarketCapMissing() {
+        FundamentalData noRevenue = fullData();
+        noRevenue.operatingRevenueYi = null;
+        assertThat(report(noRevenue)).contains("- **市销率(PS)**: N/A\n");
+
+        FundamentalData noMarketCap = fullData();
+        noMarketCap.totalMarketCapYi = null;
+        assertThat(report(noMarketCap)).contains("- **市销率(PS)**: N/A（无总股本数据）\n");
+    }
+
+    @Test
+    void strippedReportKeepsFilledRatiosAndDropsValuationLines() {
+        assertThat(ChinaFundamentalsTool.stripRealtimeSnapshotFields(report(fullData())))
+                .contains("**总资产收益率(ROA)**: 21.4%")
+                .contains("**资产负债率**: 11.9%")
+                .contains("**流动比率**: 7.19")
+                .contains("**速动比率**: 5.55")
+                .contains("**现金比率**: 2.24")
+                .doesNotContain("市盈率(PE)")
+                .doesNotContain("市盈率TTM(PE_TTM)")
+                .doesNotContain("市净率(PB)")
+                .doesNotContain("市销率(PS)")
+                .doesNotContain("股息收益率")
+                .doesNotContain("**总市值**");
     }
 }

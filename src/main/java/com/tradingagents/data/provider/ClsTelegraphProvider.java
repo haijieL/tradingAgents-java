@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -27,8 +28,8 @@ import java.util.TreeMap;
  *
  * 调用点:
  *  - MarketSentimentController.getClsTelegraph: clsProvider.fetchTelegraphs(count)
- *  - NewsQueryTool / ClsTelegraphTool: item.content() / item.level() / item.time()
- *  - AnalysisService: clsProvider.buildMacroNewsContext()
+ *  - NewsQueryTool / ChinaNewsTool: item.content() / item.level() / item.time()
+ *  - ClsTelegraphTool.getMacroNews / AnalysisService: clsProvider.buildMacroNewsContext()
  */
 @Slf4j
 @Component
@@ -38,27 +39,47 @@ public class ClsTelegraphProvider {
     private static final String SV = "8.7.9";
     /** 服务端单次条数上限，rn 超过实测返回空列表 */
     private static final int MAX_RN_PER_REQUEST = 50;
+    /** 24 小时窗口回翻分页的页数护栏 */
+    private static final int MAX_WINDOW_PAGES = 24;
+    /** 快讯重要档（接口当前仅发 B/C 两档，B 为重要快讯） */
+    private static final String IMPORTANT_LEVEL = "B";
+    /** 宏观快讯上下文尾部附带的最新普通快讯条数 */
+    private static final int LATEST_TAIL_LIMIT = 20;
     private static final DateTimeFormatter HHMM = DateTimeFormatter.ofPattern("HH:mm");
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
 
-    /**
-     * 快讯条目 (record，字段名与调用点保持一致)
-     * ClsTelegraphTool:  item.level() / item.time() / item.content()
-     */
+    /** 快讯条目 */
     public record TelegraphItem(String time, String level, String content) {}
 
     /**
      * 拉取最近 count 条快讯 (时间倒序)；单次服务端上限 50 条，超出按 last_time 向回翻页补齐
      */
     public List<TelegraphItem> fetchTelegraphs(int count) {
+        return fetchTelegraphs(count, 0L);
+    }
+
+    /**
+     * 拉取最近 24 小时的快讯 (时间倒序)；按 last_time 向回翻页至窗口边界，页数护栏防极端
+     */
+    public List<TelegraphItem> fetchTelegraphsLast24h() {
+        long cutoff = Instant.now().minus(Duration.ofHours(24)).getEpochSecond();
+        return fetchTelegraphs(0, cutoff);
+    }
+
+    /** count>0 按条数封顶，cutoffEpoch>0 按时间边界封顶；翻页遇空页、未回退或触界即停 */
+    private List<TelegraphItem> fetchTelegraphs(int count, long cutoffEpoch) {
         List<TelegraphItem> items = new ArrayList<>();
-        if (count <= 0) {
+        if (count <= 0 && cutoffEpoch <= 0) {
             return items;
         }
         try {
             long lastTime = Instant.now().getEpochSecond();
-            while (items.size() < count) {
-                int rn = Math.min(count - items.size(), MAX_RN_PER_REQUEST);
+            int pages = 0;
+            while (count <= 0 || items.size() < count) {
+                if (cutoffEpoch > 0 && ++pages > MAX_WINDOW_PAGES) {
+                    break;
+                }
+                int rn = count > 0 ? Math.min(count - items.size(), MAX_RN_PER_REQUEST) : MAX_RN_PER_REQUEST;
                 JsonNode root = JsonHttpClient.getJson(signedUrl(lastTime, rn));
                 JsonNode rollData = root.path("data").path("roll_data");
                 if (!rollData.isArray() || rollData.size() == 0) {
@@ -66,12 +87,17 @@ public class ClsTelegraphProvider {
                 }
                 long oldest = lastTime;
                 int sizeBeforeBatch = items.size();
+                boolean beforeCutoff = false;
                 for (JsonNode node : rollData) {
                     long ctime = node.path("ctime").asLong(0);
                     if (ctime > 0 && ctime < oldest) {
                         oldest = ctime;
                     }
-                    if (items.size() >= count) {
+                    if (count > 0 && items.size() >= count) {
+                        break;
+                    }
+                    if (cutoffEpoch > 0 && ctime > 0 && ctime < cutoffEpoch) {
+                        beforeCutoff = true;
                         break;
                     }
                     try {
@@ -86,8 +112,8 @@ public class ClsTelegraphProvider {
                         log.debug("Skip malformed telegraph row");
                     }
                 }
-                if (items.size() == sizeBeforeBatch || oldest >= lastTime) {
-                    break; // 本批无有效新增或 last_time 未回退，避免死循环
+                if (beforeCutoff || items.size() == sizeBeforeBatch || oldest >= lastTime) {
+                    break; // 本批无有效新增、last_time 未回退或已到窗口边界，避免死循环
                 }
                 lastTime = oldest;
             }
@@ -98,26 +124,34 @@ public class ClsTelegraphProvider {
     }
 
     /**
-     * 构建宏观快讯上下文 (24h 全量，重要快讯标注)
+     * 构建宏观快讯上下文：近 24 小时全量回看，输出重要快讯（level=B）全集 + 最新普通快讯 + 总量统计
      * 供消息面 Agent 做宏观大势分析
      */
     public String buildMacroNewsContext() {
-        List<TelegraphItem> telegraphs = fetchTelegraphs(50);
+        List<TelegraphItem> telegraphs = fetchTelegraphsLast24h();
         if (telegraphs.isEmpty()) {
             log.info("No CLS telegraph data available");
             return null;
         }
+        List<TelegraphItem> important = telegraphs.stream()
+                .filter(item -> IMPORTANT_LEVEL.equals(item.level()))
+                .toList();
         StringBuilder sb = new StringBuilder("=== 财联社24小时快讯 (宏观大势) ===\n\n");
-        int marked = 0;
-        for (TelegraphItem item : telegraphs) {
-            if ("S".equals(item.level())) {
+        if (important.isEmpty()) {
+            sb.append("（近24小时无重要级快讯）\n");
+        } else {
+            for (TelegraphItem item : important) {
                 sb.append("【重要】[").append(item.time()).append("] ").append(item.content()).append("\n");
-                marked++;
-            } else {
-                sb.append("[").append(item.time()).append("] ").append(item.content()).append("\n");
             }
         }
-        sb.append("\n共 ").append(telegraphs.size()).append(" 条，其中重要快讯 ").append(marked).append(" 条\n");
+        sb.append("\n最新动态:\n");
+        telegraphs.stream()
+                .filter(item -> !IMPORTANT_LEVEL.equals(item.level()))
+                .limit(LATEST_TAIL_LIMIT)
+                .forEach(item -> sb.append("[").append(item.time()).append("] ").append(item.content()).append("\n"));
+        sb.append("\n共 ").append(telegraphs.size()).append(" 条（近24小时），其中重要 ")
+                .append(important.size()).append(" 条\n");
+        log.info("Macro news context built: total={}, important={}", telegraphs.size(), important.size());
         return sb.toString();
     }
 

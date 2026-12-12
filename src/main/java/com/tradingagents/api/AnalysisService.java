@@ -466,7 +466,7 @@ public class AnalysisService {
             dataSourceFailed(state, listener, code, "大盘指数", e.getMessage(), StateKeys.INDEX_TREND_CONTEXT);
         }
 
-        // 财联社宏观快讯 (24h 全量，供消息面 Agent 做宏观大势分析)
+        // 财联社宏观快讯 (近 24 小时回看：重要快讯+最新动态，供消息面 Agent 做宏观大势分析)
         try {
             String macroNewsContext = clsProvider.buildMacroNewsContext();
             if (macroNewsContext != null) {

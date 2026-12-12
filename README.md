@@ -27,6 +27,7 @@
 - **断点续连（双轨）**：SAA 原生 checkpoint 按阶段边界落库 + 报告状态快照双轨；服务重启后可从断点阶段恢复，拓扑变更时凭指纹校验拒绝续跑、零 token 浪费。
 - **模型热切换**：模型源与各 Agent 模型配置存库，每次执行按最新配置动态重建模型客户端，改配置无需重启。
 - **真实 token 计量**：每次真实 LLM 调用记录 prompt/completion token 用量与耗时，分析报告汇总各节点的模型与消耗。
+- **统一工具体系**：23 个 tool-calling 工具（行情/基本面/新闻/情绪/大盘指数/资金面/筹码七族 + 对话顾问 5 个）启动自动注册进 ToolRegistry，`GET /api/tools` 可查、按分类过滤；工具带交易日回退、统一错误文案与手写指标库等公共支撑，新增工具只需一个 Bean + 注解。
 - **投研顾问对话**：独立的对话式 AI 顾问，token 级流式输出，多轮对话与 tool-calling，可实时查询 K 线、技术指标、财联社快讯、历史记忆与当前持仓；会话上下文持久化，重启可接续。
 - **持续进化的记忆（RAG）**：两层向量记忆——情境记忆（每次分析的市场快照）与教训记忆（事后反思）。召回时用当前市场情境动态生成 query，并支持跨股票迁移通用教训。
 - **每日自动复盘**：每个交易日收盘后自动评估持仓，用 LLM 判断决策对错、结论是否被推翻，自动生成反思并存入向量库。
@@ -42,7 +43,7 @@
 | 模型接入 | OpenAI 兼容 API（DashScope / DeepSeek / SiliconFlow 等），模型源存库可热切换 |
 | 数据库 | TimescaleDB（PG16）+ PgVector 向量库 |
 | 前端 | Vue 3 + Element Plus + ECharts + Vite |
-| 数据源 | 东方财富 / 腾讯行情 / 财联社快讯（公开接口） |
+| 数据源 | 东方财富 / 腾讯行情 / 财联社快讯 / 沪深北交易所官网（公开接口） |
 
 ## 分析流水线
 
@@ -126,12 +127,13 @@ src/main/java/com/tradingagents/
 ├── api/            # REST API + SSE + 分析编排入口（AnalysisService）+ JPA
 ├── core/graph/     # SAA StateGraph 单图编排（动态流水线 / fork-join 并发 / 断点 resume / token 计量）
 ├── core/state|event/  # AgentState（图状态输入载体）/ GraphEvent（SSE 事件）
-├── agent/tools/    # tool-calling 工具（财联社快讯等）
+├── tools/          # 工具体系：registry（@ToolCatalog 花名册 + GET /api/tools）+ 七族 CN 移植工具（行情/基本面/新闻/情绪/指数/资金/筹码）+ support（交易日回退/手写指标库/统一错误）
+├── agent/tools/    # tool-calling 工具（财联社宏观快讯）
 ├── chat/           # 投研顾问对话（AdvisorAgent ReactAgent 内核 + SSE 流式 + 工具）
 ├── scheduler/      # 每日持仓复盘与反思
 ├── memory/         # 向量记忆（PgVector，两层 RAG）
 ├── model/          # 模型客户端动态解析（按最新配置热构建）
-├── data/           # 数据层（Eastmoney/Tencent/CLS + 指标引擎 + JPA）
+├── data/           # 数据层（东财/腾讯/财联社/沪深北交易所 Provider + 指标引擎 + JPA）
 ├── trading/        # 模拟交易
 └── config/         # 应用配置
 

@@ -34,7 +34,7 @@ public class EastmoneyDataProvider {
 
     private static final String KLINE_URL =
             "https://push2his.eastmoney.com/api/qt/stock/kline/get"
-                    + "?secid=%s&klt=%d&fqt=1&beg=%s&end=%s"
+                    + "?secid=%s&klt=%d&fqt=%d&beg=%s&end=%s"
                     + "&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61";
 
     private static final String SNAPSHOT_URL =
@@ -68,12 +68,21 @@ public class EastmoneyDataProvider {
     }
 
     /**
-     * 按 secid 拉取 K 线序列 (时间正序)
+     * 按 secid 拉取 K 线序列 (时间正序, 默认前复权)
      */
     public List<KlineRecord> fetchKlinesBySecid(String secid, int days, int klt) {
+        return fetchKlinesBySecid(secid, days, klt, 1);
+    }
+
+    /**
+     * 按 secid 拉取 K 线序列 (时间正序)
+     *
+     * @param fqt 复权方式: 0=不复权, 1=前复权, 2=后复权
+     */
+    public List<KlineRecord> fetchKlinesBySecid(String secid, int days, int klt, int fqt) {
         List<KlineRecord> records = new ArrayList<>();
         try {
-            String url = klineUrl(secid, klt, days);
+            String url = klineUrl(secid, klt, days, fqt);
             JsonNode root = JsonHttpClient.getJson(url);
             JsonNode data = root.path("data");
             if (data.isMissingNode() || data.isNull()) {
@@ -116,9 +125,13 @@ public class EastmoneyDataProvider {
      * K线请求 URL: days 换算为 [today-days, today] 的 yyyyMMdd 起止区间
      */
     static String klineUrl(String secid, int klt, int days) {
+        return klineUrl(secid, klt, days, 1);
+    }
+
+    static String klineUrl(String secid, int klt, int days, int fqt) {
         LocalDate end = LocalDate.now();
         LocalDate beg = end.minusDays(days);
-        return String.format(KLINE_URL, secid, klt,
+        return String.format(KLINE_URL, secid, klt, fqt,
                 beg.format(DateTimeFormatter.BASIC_ISO_DATE),
                 end.format(DateTimeFormatter.BASIC_ISO_DATE));
     }

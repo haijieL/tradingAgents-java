@@ -11,8 +11,13 @@ import java.math.RoundingMode;
 /**
  * 东方财富基本面 Provider (估值 / 财务 / 风险数据)
  *
- * 接口: push2.eastmoney.com/api/qt/stock/get
- *   f58=名称 f116=总市值(元) f117=流通市值 f162=PE(动) f167=PB f127=行业
+ * 接口: push2.eastmoney.com/api/qt/stock/get（估值 + 最新报告期财务快照）
+ *   f58=名称 f116=总市值(元) f117=流通市值 f127=行业 f162=PE(动) f163=PE(静) f164=PE(TTM) f167=PB
+ *   f173=ROE(%) f186=毛利率(%) f187=净利率(%) f188=资产负债率(%) f183=营业收入(元, 最新报告期累计)
+ *   亏损股的 PE 以 "-" 下发
+ * 接口: datacenter.eastmoney.com RPT_F10_FINANCE_MAINFINADATA（最新报告期主要指标, 按 6 位代码过滤）
+ *   ZZCJLL=总资产净利率(%) LD=流动比率 SD=速动比率 XJLLB=现金比率(货币资金/流动负债)
+ *   金融类公司没有流动/速动/现金比率，三项为 null
  *
  * 调用点: AnalysisService.prepareState / restoreState
  *   var fd = fundamentalProvider.fetchFundamentalData(secid)   // 返回对象含 public 字段 industry
@@ -28,6 +33,14 @@ public class EastmoneyFundamentalProvider {
             "https://push2.eastmoney.com/api/qt/stock/get"
                     + "?secid=%s&fields=f57,f58,f116,f117,f127,f162,f163,f164,f167,f168,f183,f184,f185,f186,f187,f188,f173";
 
+    private static final String RATIO_URL =
+            "https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_F10_FINANCE_MAINFINADATA"
+                    + "&columns=REPORT_DATE,ZZCJLL,LD,SD,XJLLB&pageNumber=1&pageSize=1"
+                    + "&sortTypes=-1&sortColumns=REPORT_DATE&source=HSF10&client=PC"
+                    + "&filter=(SECURITY_CODE%3D%22{code}%22)";
+
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+
     /**
      * 基本面数据载体
      * 注意: 调用方使用字段访问 fd.industry (非方法)，必须为 public 字段
@@ -38,11 +51,18 @@ public class EastmoneyFundamentalProvider {
         public String industry;
         public BigDecimal totalMarketCapYi;   // 总市值 (亿元)
         public BigDecimal floatMarketCapYi;   // 流通市值 (亿元)
-        public BigDecimal peTtm;              // 市盈率
+        public BigDecimal peTtm;              // 市盈率(TTM)
+        public BigDecimal peStatic;           // 市盈率(静态)
         public BigDecimal pb;                 // 市净率
         public BigDecimal roe;                // 净资产收益率 (%)
+        public BigDecimal roa;                // 总资产净利率 (%)
         public BigDecimal grossMargin;        // 毛利率 (%)
         public BigDecimal netMargin;          // 净利率 (%)
+        public BigDecimal debtToAsset;        // 资产负债率 (%)
+        public BigDecimal currentRatio;       // 流动比率
+        public BigDecimal quickRatio;         // 速动比率
+        public BigDecimal cashRatio;          // 现金比率 (货币资金/流动负债)
+        public BigDecimal operatingRevenueYi; // 营业收入 (亿元, 最新报告期累计)
     }
 
     /**
@@ -79,15 +99,39 @@ public class EastmoneyFundamentalProvider {
             fd.industry = readText(data, "f127");
             fd.totalMarketCapYi = readYi(data, "f116");
             fd.floatMarketCapYi = readYi(data, "f117");
-            fd.peTtm = readDecimal(data, "f162").divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
-            fd.pb = readDecimal(data, "f167").divide(BigDecimal.valueOf(100), 4, RoundingMode.HALF_UP);
+            fd.peTtm = readScaled(data, "f164");
+            fd.peStatic = readScaled(data, "f163");
+            fd.pb = readScaled(data, "f167");
             fd.roe = readDecimal(data, "f173");
             fd.grossMargin = readDecimal(data, "f186");
             fd.netMargin = readDecimal(data, "f187");
+            fd.debtToAsset = readDecimal(data, "f188");
+            fd.operatingRevenueYi = readYi(data, "f183");
+            fillRatios(fd);
             return fd;
         } catch (Exception e) {
             log.warn("fetchFundamentalData failed for {}: ", secid, e);
             return null;
+        }
+    }
+
+    /** 用最新报告期主要指标补全 ROA 与流动/速动/现金比率；该接口失败不影响已取到的快照字段 */
+    private void fillRatios(FundamentalData fd) {
+        if (fd.code == null || fd.code.isBlank()) {
+            return;
+        }
+        try {
+            JsonNode row = JsonHttpClient.getJson(RATIO_URL.replace("{code}", fd.code))
+                    .path("result").path("data").path(0);
+            if (row.isMissingNode() || row.isNull()) {
+                return;
+            }
+            fd.roa = readDecimal(row, "ZZCJLL");
+            fd.currentRatio = readDecimal(row, "LD");
+            fd.quickRatio = readDecimal(row, "SD");
+            fd.cashRatio = readDecimal(row, "XJLLB");
+        } catch (Exception e) {
+            log.warn("fetchMainFinance failed for {}: {}", fd.code, e.getMessage());
         }
     }
 
@@ -139,6 +183,13 @@ public class EastmoneyFundamentalProvider {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /** 接口以 ×100 整数下发的字段 → 真实值 */
+    private static BigDecimal readScaled(JsonNode data, String field) {
+        BigDecimal v = readDecimal(data, field);
+        if (v == null) return null;
+        return v.divide(HUNDRED, 4, RoundingMode.HALF_UP);
     }
 
     /** 元 → 亿元 */

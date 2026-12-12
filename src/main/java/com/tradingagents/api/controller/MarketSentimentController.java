@@ -63,7 +63,7 @@ public class MarketSentimentController {
         return Map.of("success", true, "syncedDays", synced);
     }
 
-    /** 获取财联社最新电报 (24h 全量) */
+    /** 获取财联社最新电报（24 小时滚动流最新 count 条，服务端单次上限 50） */
     @GetMapping("/cls-telegraph")
     public List<ClsTelegraphProvider.TelegraphItem> getClsTelegraph(
             @RequestParam(defaultValue = "50") int count) {

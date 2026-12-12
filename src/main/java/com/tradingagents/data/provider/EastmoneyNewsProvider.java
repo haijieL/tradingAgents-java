@@ -9,6 +9,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 东方财富新闻 Provider (个股新闻 + 行业新闻)
@@ -69,6 +71,37 @@ public class EastmoneyNewsProvider {
             log.warn("buildNewsContext failed for {}({}): {}", code, name, e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * 结构化个股新闻搜索（供新闻工具做相关性排序）：东财全文搜索，剥 <em> 高亮标签。
+     */
+    public record NewsArticle(String title, String content, String date, String url) {
+    }
+
+    public List<NewsArticle> searchArticles(String keyword, int pageSize) {
+        try {
+            JsonNode articles = searchNews(keyword, pageSize);
+            if (articles == null || articles.isEmpty()) {
+                return List.of();
+            }
+            List<NewsArticle> out = new ArrayList<>();
+            for (JsonNode article : articles) {
+                out.add(new NewsArticle(
+                        cleanHighlight(article.path("title").asText("")),
+                        cleanHighlight(article.path("content").asText("")),
+                        article.path("date").asText(""),
+                        article.path("url").asText("")));
+            }
+            return out;
+        } catch (Exception e) {
+            log.warn("searchArticles failed for {}: {}", keyword, e.getMessage());
+            return List.of();
+        }
+    }
+
+    private static String cleanHighlight(String text) {
+        return text == null ? "" : text.replace("<em>", "").replace("</em>", "");
     }
 
     /**

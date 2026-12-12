@@ -1,12 +1,20 @@
 package com.tradingagents.tools.news;
 
+import com.tradingagents.data.entity.StockInfo;
+import com.tradingagents.data.provider.ClsTelegraphProvider;
+import com.tradingagents.data.provider.EastmoneyNewsProvider;
+import com.tradingagents.data.repository.StockInfoRepository;
 import com.tradingagents.tools.news.ChinaNewsTool.NewsItem;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 
 class ChinaNewsToolTest {
 
@@ -111,5 +119,30 @@ class ChinaNewsToolTest {
         assertThat(ChinaNewsTool.textContainsCompanyName("贵州茅台（全角Ａ）公告", "贵州茅台")).isTrue();
         assertThat(ChinaNewsTool.findMatchingAliases("贵州茅台Ａ公告", List.of("贵州茅台A")))
                 .containsExactly("贵州茅台A");
+    }
+
+    @Test
+    void clsFallbackMatchesCompanyNameAliasesOver24hWindow() {
+        EastmoneyNewsProvider newsProvider = Mockito.mock(EastmoneyNewsProvider.class);
+        ClsTelegraphProvider clsProvider = Mockito.mock(ClsTelegraphProvider.class);
+        StockInfoRepository stockRepo = Mockito.mock(StockInfoRepository.class);
+
+        StockInfo info = new StockInfo();
+        info.setCode("600519");
+        info.setName("贵州茅台");
+        Mockito.when(stockRepo.findById("600519")).thenReturn(Optional.of(info));
+        Mockito.when(newsProvider.searchArticles(anyString(), anyInt())).thenReturn(List.of());
+        Mockito.when(clsProvider.fetchTelegraphsLast24h()).thenReturn(List.of(
+                // 电报常用简称变体开头（"茅台"而非全称"贵州茅台"），旧实现按原名 contains 必漏
+                new ClsTelegraphProvider.TelegraphItem("10:02", "B", "茅台：拟每10股派发现金红利346元"),
+                new ClsTelegraphProvider.TelegraphItem("10:05", "C", "工信部：全力保持工业经济平稳增长")));
+
+        ChinaNewsTool tool = new ChinaNewsTool(newsProvider, clsProvider, stockRepo);
+        String out = tool.getStockNewsUnified("600519", "2026-12-12");
+
+        assertThat(out)
+                .contains("茅台：拟每10股派发现金红利346元")
+                .doesNotContain("工业经济平稳增长");
+        Mockito.verify(clsProvider).fetchTelegraphsLast24h();
     }
 }
