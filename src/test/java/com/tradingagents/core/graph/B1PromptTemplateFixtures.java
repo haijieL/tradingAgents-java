@@ -4,8 +4,8 @@ import java.util.Map;
 
 /**
  * B1 模板 fixtures：8 个 contextType 的 user_prompt_template 权威文本。
- * db/11-prompt-templates.sql 与 db/13-pipeline-node-tools.sql 的模板正文
- * 由此生成（生成器测试输出 SQL，防止手抄漂移）。
+ * db/01-init.sql 末尾标记段的模板正文由此生成（PromptTemplateSqlGeneratorTest
+ * 程序化拼接，防止手抄漂移）。
  *
  * 分析师四模板为工具自查取数形态：只携带股票标识与任务指令，数据由节点
  * 绑定的工具（pipeline_node.tool_keys）在模型循环中获取，不注入预取上下文。

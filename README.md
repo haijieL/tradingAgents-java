@@ -78,7 +78,7 @@ docker compose up -d
 
 ### 2. 初始化数据库表
 
-将 `src/main/resources/db/` 下的 SQL 脚本按序号导入（`01-init.sql` ~ `13-pipeline-node-tools.sql`）。
+导入 `src/main/resources/db/01-init.sql`（数据库终态基线，单文件一次执行到位，幂等可重复；docker 首次启动经 docker-entrypoint-initdb.d 自动执行）。
 
 ### 3. 配置基础连接
 

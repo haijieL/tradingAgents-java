@@ -10,15 +10,20 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 开发期生成器（非断言测试）：把模板与种子文本程序化生成为 SQL，防止手抄漂移。
- * 改 fixtures / 种子后重跑本测试刷新两个文件，生成后需手工 psql 应用。
- * <ul>
- *   <li>db/11-prompt-templates.sql：全部节点的 user_prompt_template 种子（fixtures 权威文本）</li>
- *   <li>db/13-pipeline-node-tools.sql：tool_keys 列 + 四分析师工具绑定与强指令 system_prompt
- *       + 风控/分析师新模板 UPDATE（既有库迁移；新库 11→13 顺序应用幂等）</li>
- * </ul>
+ * 开发期生成器（非断言测试）：把节点提示词/工具绑定种子程序化写入
+ * db/01-init.sql 末尾的标记段（模板文本权威在 {@link B1PromptTemplateFixtures}），
+ * 防止手抄漂移。改 fixtures / 种子后重跑本测试刷新标记段。
+ *
+ * 01-init.sql 是数据库终态基线（全新库单文件初始化，全文件幂等）：
+ * 静态 DDL 与种子直接维护在 SQL 文件里，本测试只负责标记段之间的内容——
+ * 四分析师 system_prompt（工具自查取数强指令）、全部 7 节点 user_prompt_template、
+ * 四分析师 tool_keys 绑定。
  */
 class PromptTemplateSqlGeneratorTest {
+
+    private static final Path BASELINE = Path.of("src/main/resources/db/01-init.sql");
+    private static final String START_MARKER = "-- >>> prompt-seeds";
+    private static final String END_MARKER = "-- <<< prompt-seeds <<<";
 
     private static final Map<String, String> NODE_TEMPLATE = new LinkedHashMap<>();
 
@@ -136,53 +141,37 @@ class PromptTemplateSqlGeneratorTest {
     }
 
     @Test
-    void generateSeedSql() throws IOException {
-        writeTemplateSeeds();
-        writeToolBindingMigration();
-    }
-
-    private void writeTemplateSeeds() throws IOException {
-        StringBuilder sql = new StringBuilder();
-        sql.append("-- B1 prompt 模板化：pipeline_node.user_prompt_template 种子\n");
-        sql.append("-- 模板内容由 PromptTemplateSqlGeneratorTest 从 B1PromptTemplateFixtures 程序化生成\n");
-        sql.append("-- （分析师模板为工具自查取数形态；改模板走 fixtures + 重跑生成器，\n");
-        sql.append("--   或运行期 PUT /api/pipeline/{id} 热更新）\n");
-        sql.append("-- 尚无对应节点的 contextType 模板（DEBATE/CIO）见 B1PromptTemplateFixtures，新增节点时取用\n\n");
-        sql.append("ALTER TABLE pipeline_node ADD COLUMN IF NOT EXISTS user_prompt_template TEXT;\n");
-        sql.append("COMMENT ON COLUMN pipeline_node.user_prompt_template IS '用户提示词模板（B1）：{{state_key}} 占位符，SaaStTemplateRenderer {{ }} 定界符渲染；派生键 debate_history_text/nl/research_decision_or_empty/trade_decision_or_empty/analysis_date；空=节点无法执行';\n\n");
-        for (Map.Entry<String, String> e : NODE_TEMPLATE.entrySet()) {
-            sql.append("UPDATE pipeline_node SET user_prompt_template = $tpl$").append(e.getValue())
-                    .append("$tpl$ WHERE node_key = '").append(e.getKey()).append("';\n\n");
+    void regeneratePromptSeeds() throws IOException {
+        String sql = Files.readString(BASELINE, StandardCharsets.UTF_8);
+        int start = sql.indexOf(START_MARKER);
+        int end = sql.indexOf(END_MARKER);
+        if (start < 0 || end < 0 || end < start) {
+            throw new IllegalStateException(
+                    "01-init.sql 缺少 prompt-seeds 标记段（" + START_MARKER + " ... " + END_MARKER + "），无法拼接生成段");
         }
-        Path target = Path.of("src/main/resources/db/11-prompt-templates.sql");
-        Files.writeString(target, sql.toString(), StandardCharsets.UTF_8);
-        System.out.println("written: " + target.toAbsolutePath());
+        int bodyStart = sql.indexOf('\n', start) + 1;
+        String updated = sql.substring(0, bodyStart) + buildSeedSection() + sql.substring(end);
+        Files.writeString(BASELINE, updated, StandardCharsets.UTF_8);
+        System.out.println("written: " + BASELINE.toAbsolutePath());
     }
 
-    private void writeToolBindingMigration() throws IOException {
+    private String buildSeedSection() {
         StringBuilder sql = new StringBuilder();
-        sql.append("-- 13-pipeline-node-tools.sql\n");
-        sql.append("-- pipeline_node.tool_keys：节点绑定工具（@Tool 方法名，逗号分隔），分析师四节点按种子绑定；\n");
-        sql.append("-- 同步写入分析师强指令 system_prompt 与工具自查取数形态的新模板、风控研报分段模板。\n");
-        sql.append("-- 模板正文由 PromptTemplateSqlGeneratorTest 从 B1PromptTemplateFixtures 生成，勿手工编辑。\n\n");
-        sql.append("ALTER TABLE pipeline_node ADD COLUMN IF NOT EXISTS tool_keys VARCHAR(500);\n");
-        sql.append("COMMENT ON COLUMN pipeline_node.tool_keys IS '节点绑定的工具 ID 列表（逗号分隔，=@Tool 方法名；空=按 contextType 默认绑定，结构化节点一律不挂工具）';\n\n");
+        sql.append("-- 节点工具绑定（= @Tool 方法名驼峰，逗号分隔；结构化节点一律不绑）\n");
         for (Map.Entry<String, String> e : NODE_TOOL_KEYS.entrySet()) {
             sql.append("UPDATE pipeline_node SET tool_keys = '").append(e.getValue())
                     .append("' WHERE node_key = '").append(e.getKey()).append("';\n");
         }
-        sql.append("\n");
+        sql.append("\n-- 分析师 system_prompt（工具自查取数强指令）\n");
         for (Map.Entry<String, String> e : ANALYST_SYSTEM_PROMPT.entrySet()) {
             sql.append("UPDATE pipeline_node SET system_prompt = $sp$").append(e.getValue())
                     .append("$sp$ WHERE node_key = '").append(e.getKey()).append("';\n\n");
         }
-        for (String nodeKey : java.util.List.of("market_analyst", "news_analyst", "social_analyst",
-                "fundamental_analyst", "risk_control")) {
-            sql.append("UPDATE pipeline_node SET user_prompt_template = $tpl$").append(NODE_TEMPLATE.get(nodeKey))
-                    .append("$tpl$ WHERE node_key = '").append(nodeKey).append("';\n\n");
+        sql.append("-- 用户提示词模板（全部 7 节点，权威文本在 B1PromptTemplateFixtures）\n");
+        for (Map.Entry<String, String> e : NODE_TEMPLATE.entrySet()) {
+            sql.append("UPDATE pipeline_node SET user_prompt_template = $tpl$").append(e.getValue())
+                    .append("$tpl$ WHERE node_key = '").append(e.getKey()).append("';\n\n");
         }
-        Path target = Path.of("src/main/resources/db/13-pipeline-node-tools.sql");
-        Files.writeString(target, sql.toString(), StandardCharsets.UTF_8);
-        System.out.println("written: " + target.toAbsolutePath());
+        return sql.toString();
     }
 }
