@@ -62,6 +62,7 @@ class ReactAgentNodeToolBindingTest {
         assertThat(tools).hasSize(2);
         assertThat(tools[0].getToolDefinition().name()).isEqualTo("getStockNewsUnified");
         assertThat(tools[1].getToolDefinition().name()).isEqualTo("getMacroNews");
+        assertThat(tools).allSatisfy(t -> assertThat(t).isInstanceOf(ToolCallTelemetry.class));
     }
 
     @Test

@@ -100,12 +100,18 @@ public class ReactAgentNodeFactory {
      * 节点工具绑定：结构化节点吃研报文本做裁决，一律不挂工具；
      * 文本节点按 tool_keys（逗号分隔的 @Tool 方法名）从花名册组装，
      * 未登记的 ID 跳过（花名册记 warn）；未配置时按 contextType 默认绑定
-     * （消息面挂财联社快讯工具，其余不挂）。
+     * （消息面挂财联社快讯工具，其余不挂）。全部经遥测装饰器包裹（计时 + NODE_TOOL_CALL 事件）。
      */
     ToolCallback[] resolveTools(PipelineNode config) {
         if (isStructuredNode(config)) {
             return new ToolCallback[0];
         }
+        return Arrays.stream(resolveRawTools(config))
+                .map(cb -> (ToolCallback) new ToolCallTelemetry(cb, config.getNodeKey()))
+                .toArray(ToolCallback[]::new);
+    }
+
+    private ToolCallback[] resolveRawTools(PipelineNode config) {
         String raw = config.getToolKeys();
         if (raw == null || raw.isBlank()) {
             return "ANALYST_NEWS".equals(config.getContextType())

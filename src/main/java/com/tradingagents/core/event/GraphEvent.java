@@ -17,7 +17,7 @@ public record GraphEvent(
         MEMORY_RECALL,      // 经验记忆召回
         DATA_WARNING,       // 数据警告 (如K线同步失败)
         NODE_START,         // 节点开始执行
-        NODE_PROGRESS,      // 节点执行中 (工具调用等)
+        NODE_TOOL_CALL,     // 节点执行中的单次工具调用 (nodeName=工具ID, data=耗时/返回长度)
         NODE_COMPLETE,      // 节点完成
         NODE_ERROR,         // 节点出错
         PHASE_START,        // 阶段开始 (分析阶段/辩论阶段/决策阶段/风控阶段)
@@ -36,6 +36,13 @@ public record GraphEvent(
 
     public static GraphEvent nodeStart(String nodeId, String nodeName) {
         return new GraphEvent(EventType.NODE_START, nodeId, nodeName, null, LocalDateTime.now());
+    }
+
+    /** 节点内单次工具调用：nodeId=所属节点, nodeName=工具ID, data=耗时/返回长度 JSON */
+    public static GraphEvent nodeToolCall(String nodeId, String toolName, long durationMs, int resultChars) {
+        String data = "{\"tool\":\"" + toolName + "\",\"durationMs\":" + durationMs
+                + ",\"resultChars\":" + resultChars + "}";
+        return new GraphEvent(EventType.NODE_TOOL_CALL, nodeId, toolName, data, LocalDateTime.now());
     }
 
     public static GraphEvent nodeComplete(String nodeId, String nodeName, String output) {
