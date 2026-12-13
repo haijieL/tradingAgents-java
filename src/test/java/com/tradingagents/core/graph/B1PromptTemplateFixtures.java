@@ -4,12 +4,16 @@ import java.util.Map;
 
 /**
  * B1 模板 fixtures：8 个 contextType 的 user_prompt_template 权威文本。
- * db/11-prompt-templates.sql 的种子内容由此生成（生成器测试输出 SQL，防止手抄漂移）。
+ * db/11-prompt-templates.sql 与 db/13-pipeline-node-tools.sql 的模板正文
+ * 由此生成（生成器测试输出 SQL，防止手抄漂移）。
  *
- * 转译自原 DynamicPipelineAgent.buildUserPrompt（逐字节等价，已由回归测试锁定）：
+ * 分析师四模板为工具自查取数形态：只携带股票标识与任务指令，数据由节点
+ * 绑定的工具（pipeline_node.tool_keys）在模型循环中获取，不注入预取上下文。
+ * DEBATE/DECISION/CIO/TRADER 沿用上下文注入形态（回归测试逐字节锁定）：
  * - {{if(k)}}title\n\nvalue\n\n{{endif}} ≡ appendContext（值缺失整段跳过）
  * - 报告/裁定/记忆分段 ≡ analystReports/appendMemories（标题留在模板里）
  * - debate_history 是 List，经派生键 debate_history_text（"\n\n---\n\n" 分隔）消费
+ * - 风控研报分段以 {{nl}} 起头规避 ST4 吞行（表达式开头的块体无此问题）
  * - 约束：ST4 的 null= 选项被校验器误判，模板不可使用（见契约测试）
  */
 final class B1PromptTemplateFixtures {
@@ -19,66 +23,31 @@ final class B1PromptTemplateFixtures {
 
     static final String ANALYST_MARKET = """
             股票：{{stock_name}}（{{stock_code}}）
+            分析日期：{{analysis_date}}
 
-            {{if(kline_context)}}=== K线数据 ===
-
-            {{kline_context}}
-
-            {{endif}}{{if(technical_indicators)}}=== 技术指标 ===
-
-            {{technical_indicators}}
-
-            {{endif}}{{if(volume_price_context)}}=== 量价数据 ===
-
-            {{volume_price_context}}
-
-            {{endif}}{{if(fundamental_data)}}=== 估值参考(PE/PB/市值) ===
-
-            {{fundamental_data}}
-
-            {{endif}}""";
+            请调用工具获取该股票的行情K线、技术指标与量价数据，并基于工具返回的真实数据完成技术面分析。
+            """;
 
     static final String ANALYST_NEWS = """
             股票：{{stock_name}}（{{stock_code}}）
+            分析日期：{{analysis_date}}
 
-            {{if(news_context)}}=== 新闻数据 ===
-
-            {{news_context}}
-
-            {{endif}}请使用工具获取最新财联社快讯，结合以上新闻数据进行分析。
+            请调用工具获取该股票的个股新闻与宏观快讯，并基于工具返回的真实数据完成消息面分析。
             """;
 
     static final String ANALYST_SOCIAL = """
             股票：{{stock_name}}（{{stock_code}}）
+            分析日期：{{analysis_date}}
 
-            {{if(market_sentiment_context)}}=== 市场情绪 ===
-
-            {{market_sentiment_context}}
-
-            {{endif}}{{if(sector_context)}}=== 板块数据 ===
-
-            {{sector_context}}
-
-            {{endif}}{{if(index_trend_context)}}=== 大盘指数走势 ===
-
-            {{index_trend_context}}
-
-            {{endif}}{{if(kline_context)}}=== K线数据 ===
-
-            {{kline_context}}
-
-            {{endif}}{{if(news_context)}}=== 新闻数据 ===
-
-            {{news_context}}
-
-            {{endif}}""";
+            请调用工具获取个股情绪、市场宽度、板块表现与大盘指数数据，并基于工具返回的真实数据完成市场情绪分析。
+            """;
 
     static final String ANALYST_FUNDAMENTAL = """
             股票：{{stock_name}}（{{stock_code}}）
+            分析日期：{{analysis_date}}
 
-            {{if(fundamental_data)}}{{fundamental_data}}
-
-            {{endif}}""";
+            请调用工具获取该股票的估值与财务指标数据，并基于工具返回的真实数据完成基本面分析。
+            """;
 
     static final String DEBATE = """
             股票：{{stock_name}}（{{stock_code}}）
@@ -135,13 +104,13 @@ final class B1PromptTemplateFixtures {
 
             {{research_decision_or_empty}}{{if(debate_history_text)}}{{nl}}{{nl}}=== 多空辩论记录 ===
 
-            {{debate_history_text}}{{endif}}{{if(risk_data)}}{{nl}}{{nl}}=== 风控参考数据 ===
+            {{debate_history_text}}{{endif}}{{if(market_report)}}{{nl}}{{nl}}=== 技术面分析 ===
 
-            {{risk_data}}
+            {{market_report}}
 
-            {{endif}}{{if(kline_context)}}{{nl}}{{nl}}=== K线数据 ===
+            {{endif}}{{if(fundamental_report)}}{{nl}}{{nl}}=== 基本面分析 ===
 
-            {{kline_context}}
+            {{fundamental_report}}
 
             {{endif}}{{if(recalled_memories)}}{{nl}}=== 历史经验记忆（仅供参考） ===
 

@@ -9,12 +9,15 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * B1 回归门：模板渲染与退役前的 buildUserPrompt **逐字节相等**（45 项断言：
- * 8 个 contextType × 5 种状态组合）。构建时用于证明模板转译忠实；
- * 现在锁定「模板 + 变量表」的语义不被将来改动破坏。
+ * 模板回归门，两类断言：
+ * <ul>
+ *   <li>上下文注入形态的模板（DEBATE/DECISION/CIO/TRADER）与退役前的
+ *       buildUserPrompt 规格快照逐字节相等——锁定「模板 + 变量表」语义不被破坏；</li>
+ *   <li>工具自查取数形态的模板（四分析师 + 风控）以 fixtures 为权威：
+ *       不引用预取上下文键，分析日期/研报分段按状态渲染。</li>
+ * </ul>
  *
- * 本类内的 legacyBuildUserPrompt 是原产品代码的规格快照（已从
- * DynamicPipelineAgent 删除）——它是模板必须复现的字节级真值。
+ * legacyBuildUserPrompt 是原产品代码的规格快照（已从 DynamicPipelineAgent 删除）。
  */
 class PromptTemplatesRegressionTest {
 
@@ -24,6 +27,7 @@ class PromptTemplatesRegressionTest {
         Map<String, Object> data = new HashMap<>();
         data.put(StateKeys.STOCK_CODE, "600519");
         data.put(StateKeys.STOCK_NAME, "贵州茅台");
+        data.put(StateKeys.ANALYSIS_TIME, java.time.LocalDateTime.of(2026, 12, 12, 10, 30));
         data.put(StateKeys.KLINE_CONTEXT, "日线样本\n周线样本");
         data.put(StateKeys.TECHNICAL_INDICATORS, "MACD 金叉");
         data.put(StateKeys.VOLUME_PRICE_CONTEXT, "量价齐升样本");
@@ -86,31 +90,35 @@ class PromptTemplatesRegressionTest {
     }
 
     @Test
-    void analystMarketByteEquals() {
-        assertByteEquals("ANALYST_MARKET", fullState());
-        assertByteEquals("ANALYST_MARKET", minimalState());
-        assertByteEquals("ANALYST_MARKET", partialState());
+    void analystTemplatesAreToolDrivenWithoutContextSections() {
+        // 工具自查取数：只携带股票标识与任务指令，预取上下文键一律不进模板
+        for (String contextType : List.of("ANALYST_MARKET", "ANALYST_NEWS", "ANALYST_SOCIAL", "ANALYST_FUNDAMENTAL")) {
+            String template = B1PromptTemplateFixtures.BY_CONTEXT_TYPE.get(contextType);
+            assertThat(template)
+                    .as("contextType=%s 不应引用预取上下文键", contextType)
+                    .doesNotContain("{{kline_context}}")
+                    .doesNotContain("{{technical_indicators}}")
+                    .doesNotContain("{{volume_price_context}}")
+                    .doesNotContain("{{fundamental_data}}")
+                    .doesNotContain("{{news_context}}")
+                    .doesNotContain("{{market_sentiment_context}}")
+                    .doesNotContain("{{sector_context}}")
+                    .doesNotContain("{{index_trend_context}}");
+
+            String rendered = PromptTemplates.render("n", template, fullState());
+            assertThat(rendered)
+                    .as("contextType=%s 渲染应含股票标识与分析日期", contextType)
+                    .startsWith("股票：贵州茅台（600519）")
+                    .contains("分析日期：2026-12-12")
+                    .contains("调用工具");
+        }
     }
 
     @Test
-    void analystNewsByteEquals() {
-        assertByteEquals("ANALYST_NEWS", fullState());
-        assertByteEquals("ANALYST_NEWS", minimalState());
-        assertByteEquals("ANALYST_NEWS", partialState());
-    }
-
-    @Test
-    void analystSocialByteEquals() {
-        assertByteEquals("ANALYST_SOCIAL", fullState());
-        assertByteEquals("ANALYST_SOCIAL", minimalState());
-        assertByteEquals("ANALYST_SOCIAL", partialState());
-    }
-
-    @Test
-    void analystFundamentalByteEquals() {
-        assertByteEquals("ANALYST_FUNDAMENTAL", fullState());
-        assertByteEquals("ANALYST_FUNDAMENTAL", minimalState());
-        assertByteEquals("ANALYST_FUNDAMENTAL", partialState());
+    void analystTemplatesRenderBlankAnalysisDateWhenTimeAbsent() {
+        String template = B1PromptTemplateFixtures.BY_CONTEXT_TYPE.get("ANALYST_MARKET");
+        String rendered = PromptTemplates.render("n", template, minimalState());
+        assertThat(rendered).startsWith("股票：贵州茅台（600519）\n分析日期：");
     }
 
     @Test
@@ -132,12 +140,26 @@ class PromptTemplatesRegressionTest {
     }
 
     @Test
-    void riskByteEquals() {
-        assertByteEquals("RISK", fullState());
-        assertByteEquals("RISK", minimalState());
-        assertByteEquals("RISK", partialState());
-        assertByteEquals("RISK", historyOnlyState());
-        assertByteEquals("RISK", memoriesOnlyState());
+    void riskTemplateEatsAnalystReportsInsteadOfPrefetchedData() {
+        String rendered = PromptTemplates.render("n", B1PromptTemplateFixtures.RISK, fullState());
+        assertThat(rendered)
+                .contains("=== 辩论裁定 ===")
+                .contains("=== 多空辩论记录 ===")
+                .contains("=== 技术面分析 ===\n\n市场研报文本")
+                .contains("=== 基本面分析 ===\n\n基本面研报文本")
+                .doesNotContain("=== 风控参考数据 ===")
+                .doesNotContain("日线样本");
+    }
+
+    @Test
+    void riskTemplateSkipsMissingReportSections() {
+        Map<String, Object> data = minimalState();
+        data.put(StateKeys.RESEARCH_DECISION, "裁定文本");
+        String rendered = PromptTemplates.render("n", B1PromptTemplateFixtures.RISK, data);
+        assertThat(rendered)
+                .contains("裁定文本")
+                .doesNotContain("技术面分析")
+                .doesNotContain("基本面分析");
     }
 
     @Test
