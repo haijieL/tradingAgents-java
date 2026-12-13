@@ -108,7 +108,7 @@ class AnalysisServiceResumeDualTrackTest {
         // 2 个单节点文本阶段：market / news，节点 mock 瞬时成功；快照轨入口路由会跳过 stage_1
         AtomicInteger marketCallsRef = marketCalls;
         AtomicInteger newsCallsRef = newsCalls;
-        when(agentFactory.create(any(), any(RunMetrics.class))).thenAnswer(inv -> {
+        when(agentFactory.create(any(), any(GraphRunContext.class))).thenAnswer(inv -> {
             com.tradingagents.api.entity.PipelineNode cfg = inv.getArgument(0);
             AtomicInteger counter = "market_analyst".equals(cfg.getNodeKey()) ? marketCallsRef : newsCallsRef;
             ReactAgent agent = org.mockito.Mockito.mock(ReactAgent.class);

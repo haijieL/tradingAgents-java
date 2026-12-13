@@ -101,7 +101,7 @@ class NativeCheckpointResumeTest {
      */
     private void stubAgents(long firstCallDelayMs) throws Exception {
         AtomicInteger callCount = new AtomicInteger();
-        when(agentFactory.create(any(PipelineNode.class), any(RunMetrics.class)))
+        when(agentFactory.create(any(PipelineNode.class), any(GraphRunContext.class)))
                 .thenAnswer(inv -> {
                     PipelineNode cfg = inv.getArgument(0);
                     ReactAgent agent = mock(ReactAgent.class);
@@ -361,7 +361,7 @@ class NativeCheckpointResumeTest {
         JsonMapper mapper = JsonMapper.builder().build();
         AtomicBoolean crashArmed = new AtomicBoolean(true);
         AtomicInteger callCount = new AtomicInteger();
-        when(agentFactory.create(any(PipelineNode.class), any(RunMetrics.class)))
+        when(agentFactory.create(any(PipelineNode.class), any(GraphRunContext.class)))
                 .thenAnswer(inv -> {
                     PipelineNode cfg = inv.getArgument(0);
                     ReactAgent agent = mock(ReactAgent.class);

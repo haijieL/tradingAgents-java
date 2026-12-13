@@ -139,8 +139,10 @@ class EastmoneyFundamentalProviderTest {
                 return NULL_DATA;
             });
 
+            // 空 data 视为疑似限流：重试一次后仍缺失才返回 null，且不发起比率请求
             assertThat(provider.fetchFundamentalData("1.600519")).isNull();
-            assertThat(urls).hasSize(1);
+            assertThat(urls).hasSize(2);
+            assertThat(urls).allMatch(u -> u.contains("api/qt/stock/get"));
         }
     }
 

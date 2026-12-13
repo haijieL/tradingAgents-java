@@ -14,17 +14,12 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 工具调用遥测：通道绑定时发 NODE_TOOL_CALL 事件并打日志，未绑定时只透传执行。
+ * 工具调用遥测：持 run 时发 NODE_TOOL_CALL 事件并打日志，run 为 null 只透传执行。
  */
 class ToolCallTelemetryTest {
 
     private final List<GraphEvent> emitted = new ArrayList<>();
     private final GraphRunContext run = new GraphRunContext(emitted::add, new RunMetrics(), null);
-
-    @AfterEach
-    void tearDown() {
-        ToolCallChannel.clear();
-    }
 
     /** 固定返回值的桩执行体（记录收到的入参） */
     private static ToolCallback stub(String name, String result) {
@@ -39,8 +34,7 @@ class ToolCallTelemetryTest {
 
     @Test
     void boundChannelEmitsToolCallEventAndLogs() {
-        ToolCallChannel.bind(run);
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getStockNewsUnified", "新闻结果"), "news_analyst");
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getStockNewsUnified", "新闻结果"), "news_analyst", run);
 
         String out = telemetry.call("{\"keyword\":\"茅台\"}");
 
@@ -58,7 +52,7 @@ class ToolCallTelemetryTest {
 
     @Test
     void unboundChannelStillExecutesWithoutEvent() {
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMarketBreadth", "宽度数据"), "social_analyst");
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMarketBreadth", "宽度数据"), "social_analyst", null);
 
         String out = telemetry.call("{}");
 
@@ -68,8 +62,7 @@ class ToolCallTelemetryTest {
 
     @Test
     void toolContextOverloadDelegatesAndEmits() {
-        ToolCallChannel.bind(run);
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMacroNews", "快讯"), "news_analyst");
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMacroNews", "快讯"), "news_analyst", run);
 
         String out = telemetry.call("{}", new ToolContext(java.util.Map.of()));
 
@@ -81,7 +74,7 @@ class ToolCallTelemetryTest {
     @Test
     void definitionAndMetadataDelegateToInner() {
         ToolCallback inner = stub("getSectorData", "板块");
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(inner, "social_analyst");
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(inner, "social_analyst", run);
 
         assertThat(telemetry.getToolDefinition()).isSameAs(inner.getToolDefinition());
         assertThat(telemetry.getToolDefinition().name()).isEqualTo("getSectorData");

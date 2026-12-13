@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ReactAgentNodeToolBindingTest {
 
     private final ToolRegistry registry = new ToolRegistry();
+    private final GraphRunContext run = new GraphRunContext(event -> {}, new RunMetrics(), null);
     private final ReactAgentNodeFactory factory = new ReactAgentNodeFactory(
             Mockito.mock(ModelClientResolver.class),
             Mockito.mock(AgentModelConfigService.class),
@@ -58,7 +59,7 @@ class ReactAgentNodeToolBindingTest {
 
     @Test
     void toolKeysDriveBindingInGivenOrder() {
-        ToolCallback[] tools = factory.resolveTools(node("ANALYST_NEWS", "getStockNewsUnified, getMacroNews"));
+        ToolCallback[] tools = factory.resolveTools(node("ANALYST_NEWS", "getStockNewsUnified, getMacroNews"), run);
         assertThat(tools).hasSize(2);
         assertThat(tools[0].getToolDefinition().name()).isEqualTo("getStockNewsUnified");
         assertThat(tools[1].getToolDefinition().name()).isEqualTo("getMacroNews");
@@ -67,29 +68,29 @@ class ReactAgentNodeToolBindingTest {
 
     @Test
     void unknownToolIdsAreSkippedWithoutFailing() {
-        ToolCallback[] tools = factory.resolveTools(node("ANALYST_MARKET", "getStockMarketDataUnified,notYetRegistered"));
+        ToolCallback[] tools = factory.resolveTools(node("ANALYST_MARKET", "getStockMarketDataUnified,notYetRegistered"), run);
         assertThat(tools).hasSize(1);
         assertThat(tools[0].getToolDefinition().name()).isEqualTo("getStockMarketDataUnified");
     }
 
     @Test
     void structuredNodesNeverGetToolsEvenWhenConfigured() {
-        assertThat(factory.resolveTools(node("TRADER", "getStockMarketDataUnified"))).isEmpty();
-        assertThat(factory.resolveTools(node("RISK", "getStockMarketDataUnified"))).isEmpty();
-        assertThat(factory.resolveTools(node("CIO", "getStockMarketDataUnified"))).isEmpty();
+        assertThat(factory.resolveTools(node("TRADER", "getStockMarketDataUnified"), run)).isEmpty();
+        assertThat(factory.resolveTools(node("RISK", "getStockMarketDataUnified"), run)).isEmpty();
+        assertThat(factory.resolveTools(node("CIO", "getStockMarketDataUnified"), run)).isEmpty();
     }
 
     @Test
     void unconfiguredNewsNodeFallsBackToTelegraphTool() {
-        ToolCallback[] tools = factory.resolveTools(node("ANALYST_NEWS", null));
+        ToolCallback[] tools = factory.resolveTools(node("ANALYST_NEWS", null), run);
         assertThat(tools).hasSize(1);
         assertThat(tools[0].getToolDefinition().name()).isEqualTo("getMacroNews");
     }
 
     @Test
     void unconfiguredOtherNodesGetNoTools() {
-        assertThat(factory.resolveTools(node("ANALYST_MARKET", " "))).isEmpty();
-        assertThat(factory.resolveTools(node("DEBATE", null))).isEmpty();
-        assertThat(factory.resolveTools(node("DECISION", null))).isEmpty();
+        assertThat(factory.resolveTools(node("ANALYST_MARKET", " "), run)).isEmpty();
+        assertThat(factory.resolveTools(node("DEBATE", null), run)).isEmpty();
+        assertThat(factory.resolveTools(node("DECISION", null), run)).isEmpty();
     }
 }
