@@ -18,8 +18,7 @@ import java.util.List;
  * 接口: search-api-web.eastmoney.com/search/jsonp (资讯全文搜索)
  * 返回 jsonp 格式，剥离回调函数名后解析
  *
- * 调用点: AnalysisService.prepareState / restoreState
- *   newsProvider.buildNewsContext(code, name)
+ * 调用点: ChinaNewsTool（个股新闻相关性排序）/ NewsQueryTool（关键词搜索）
  */
 @Slf4j
 @Component
@@ -27,51 +26,6 @@ public class EastmoneyNewsProvider {
 
     private static final String SEARCH_URL =
             "https://search-api-web.eastmoney.com/search/jsonp?cb=cb&param=%s";
-
-    /**
-     * 构建个股新闻上下文 (近一周个股+行业新闻)
-     *
-     * @param code 股票代码
-     * @param name 股票名称
-     * @return markdown 文本；接口不可用或无数据时返回 null (调用方 catch 处理)
-     */
-    public String buildNewsContext(String code, String name) {
-        try {
-            String keyword = (name != null && !name.isBlank()) ? name : code;
-            JsonNode articles = searchNews(keyword, 12);
-            if (articles == null || articles.isEmpty()) {
-                log.info("No news found for {}({})", code, name);
-                return null;
-            }
-            StringBuilder sb = new StringBuilder("=== 个股新闻 (近一周) ===\n\n");
-            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("MM-dd HH:mm");
-            int count = 0;
-            for (JsonNode article : articles) {
-                String title = article.path("title").asText("");
-                String content = article.path("content").asText("");
-                String date = article.path("date").asText("");
-                String url = article.path("url").asText("");
-
-                // 去除搜索高亮标签
-                title = title.replace("<em>", "").replace("</em>", "");
-                content = content.replace("<em>", "").replace("</em>", "");
-                if (content.length() > 150) content = content.substring(0, 150) + "...";
-
-                LocalDateTime dt = parseDate(date);
-                sb.append(dt != null ? dt.format(fmt) : date).append(" 《").append(title).append("》\n");
-                if (!content.isBlank()) sb.append("  ").append(content).append("\n");
-                if (!url.isBlank()) sb.append("  来源: ").append(url).append("\n");
-                sb.append("\n");
-                count++;
-            }
-            if (count == 0) return null;
-            log.info("News context built for {}: {} items", code, count);
-            return sb.toString();
-        } catch (Exception e) {
-            log.warn("buildNewsContext failed for {}({}): {}", code, name, e.getMessage());
-            return null;
-        }
-    }
 
     /**
      * 结构化个股新闻搜索（供新闻工具做相关性排序）：东财全文搜索，剥 <em> 高亮标签。

@@ -18,8 +18,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
@@ -36,9 +34,10 @@ import java.util.function.UnaryOperator;
  *
  * 调用点:
  *  - StockController:      getAllStocks / registerStock / syncAllTimeframes
- *  - AnalysisService:      registerStock / ensureKlineData / hasKlineData /
- *                          buildMultiTimeframeContext / buildMultiTimeframeIndicators /
- *                          buildIndicatorSummary / buildVolumePriceContext
+ *  - AnalysisService:      registerStock
+ *  - ChinaMarketDataTool:  ensureKlineData (JIT 新鲜度同步, 冷却保护在下方)
+ *  - KlineQueryTool / PortfolioReflectionScheduler:
+ *                          buildMultiTimeframeContext / buildIndicatorSummary
  *  - KlineQueryTool:       buildMultiTimeframeContext / buildIndicatorSummary
  *  - PortfolioReflectionScheduler: buildMultiTimeframeContext / buildIndicatorSummary
  *  - TradingService:       (KlineDailyRepository 直查)
@@ -105,7 +104,7 @@ public class MarketDataService {
         });
     }
 
-    // ===== K线同步 (StockController / AnalysisService) =====
+    // ===== K线同步 (StockController / ChinaMarketDataTool) =====
 
     /**
      * 确保分析所需K线可用: 库内数量充足且不陈旧则直接用库, 否则触发一次多级别同步。
@@ -273,11 +272,7 @@ public class MarketDataService {
         }
     }
 
-    public boolean hasKlineData(String code) {
-        return dailyRepo.countByCode(code) > 0;
-    }
-
-    // ===== 上下文构建 (AnalysisService / KlineQueryTool / PortfolioReflectionScheduler) =====
+    // ===== 上下文构建 (KlineQueryTool / PortfolioReflectionScheduler) =====
 
     /**
      * 多级别K线上下文 (日线 + 周线 + 月线 文本)
@@ -335,49 +330,6 @@ public class MarketDataService {
     }
 
     /**
-     * 多级别技术指标 (日线+周线+月线)
-     */
-    public String buildMultiTimeframeIndicators(String code, int days) {
-        String daily = buildIndicatorSummary(code, days);
-        if (daily == null) return null;
-
-        List<KlineWeekly> weekly = weeklyRepo.findRecentByCode(code, 30);
-        List<KlineMonthly> monthly = monthlyRepo.findRecentByCode(code, 12);
-
-        StringBuilder sb = new StringBuilder();
-        sb.append(daily);
-        if (!weekly.isEmpty()) {
-            List<KlineDaily> weeklyAsDaily = new ArrayList<>();
-            weekly.forEach(w -> {
-                KlineDaily k = new KlineDaily();
-                k.setTradeDate(w.getTradeDate());
-                k.setOpen(w.getOpen());
-                k.setHigh(w.getHigh());
-                k.setLow(w.getLow());
-                k.setClose(w.getClose());
-                k.setVolume(w.getVolume());
-                weeklyAsDaily.add(k);
-            });
-            sb.append(TechnicalIndicators.summarize("周线级别指标", weeklyAsDaily));
-        }
-        if (!monthly.isEmpty()) {
-            List<KlineDaily> monthlyAsDaily = new ArrayList<>();
-            monthly.forEach(m -> {
-                KlineDaily k = new KlineDaily();
-                k.setTradeDate(m.getTradeDate());
-                k.setOpen(m.getOpen());
-                k.setHigh(m.getHigh());
-                k.setLow(m.getLow());
-                k.setClose(m.getClose());
-                k.setVolume(m.getVolume());
-                monthlyAsDaily.add(k);
-            });
-            sb.append(TechnicalIndicators.summarize("月线级别指标", monthlyAsDaily));
-        }
-        return sb.toString();
-    }
-
-    /**
      * 日线技术指标摘要 (MA/MACD/RSI/KDJ/BOLL/量能)
      */
     public String buildIndicatorSummary(String code, int days) {
@@ -387,66 +339,6 @@ public class MarketDataService {
             return null;
         }
         return TechnicalIndicators.summarize("日线级别指标 (" + code + ")", klines);
-    }
-
-    /**
-     * 量价关系上下文 (均量比 / 量价背离特征)
-     */
-    public String buildVolumePriceContext(String code, int days) {
-        List<KlineDaily> klines = sortedAsc(dailyRepo.findRecentByCode(code, Math.max(days, 30)));
-        if (klines.size() < 10) return null;
-
-        StringBuilder sb = new StringBuilder("=== 量价关系 (近").append(Math.min(klines.size(), 10)).append("个交易日) ===\n");
-
-        int window = Math.min(klines.size(), 10);
-        for (int i = klines.size() - window; i < klines.size(); i++) {
-            KlineDaily k = klines.get(i);
-            String pattern = volumePricePattern(klines, i);
-            sb.append(k.getTradeDate()).append(" 收盘 ").append(k.getClose())
-                    .append(" 涨跌幅 ").append(k.getChangePct() == null ? "-" : k.getChangePct()).append("%")
-                    .append(" 成交量 ").append(k.getVolume())
-                    .append(pattern.isEmpty() ? "" : " | " + pattern).append("\n");
-        }
-
-        // 统计: 近5日 vs 前20日 均量
-        if (klines.size() >= 20) {
-            List<BigDecimal> volumes = klines.stream()
-                    .map(k -> BigDecimal.valueOf(k.getVolume() == null ? 0 : k.getVolume())).toList();
-            BigDecimal vol5 = avg(volumes.subList(volumes.size() - 5, volumes.size()));
-            BigDecimal vol20 = avg(volumes.subList(volumes.size() - 20, volumes.size()));
-            if (vol20.signum() > 0) {
-                double ratio = vol5.divide(vol20, 4, RoundingMode.HALF_UP).doubleValue();
-                sb.append("\n近5日均量/前20日均量 = ").append(ratio);
-                if (ratio >= 1.5) sb.append(" — 明显放量，关注方向选择");
-                else if (ratio <= 0.7) sb.append(" — 明显缩量，观望情绪浓");
-                sb.append("\n");
-            }
-        }
-        return sb.toString();
-    }
-
-    // ===== 内部工具 =====
-
-    /** 单日量价特征 (放量上涨/缩量下跌等) */
-    private static String volumePricePattern(List<KlineDaily> klines, int index) {
-        if (index < 1) return "";
-        KlineDaily cur = klines.get(index);
-        KlineDaily prev = klines.get(index - 1);
-        if (cur.getVolume() == null || prev.getVolume() == null || prev.getVolume() == 0) return "";
-        double volRatio = (double) cur.getVolume() / prev.getVolume();
-        boolean up = cur.getChangePct() != null && cur.getChangePct().signum() > 0;
-        if (volRatio >= 1.5 && up) return "放量上涨";
-        if (volRatio >= 1.5) return "放量下跌";
-        if (volRatio <= 0.7 && up) return "缩量上涨";
-        if (volRatio <= 0.7) return "缩量下跌";
-        return "";
-    }
-
-    private static BigDecimal avg(List<BigDecimal> values) {
-        if (values == null || values.isEmpty()) return BigDecimal.ZERO;
-        BigDecimal sum = BigDecimal.ZERO;
-        for (BigDecimal v : values) sum = sum.add(v);
-        return sum.divide(BigDecimal.valueOf(values.size()), 4, RoundingMode.HALF_UP);
     }
 
     private static List<KlineDaily> sortedAsc(List<KlineDaily> klines) {

@@ -44,7 +44,7 @@ public class EastmoneyDataProvider {
     /**
      * 6位股票代码 → 东财 secid
      * 6/9/5 开头 → 沪市 "1.xxxxxx"; 其余(0/2/3/4 开头) → 深市 "0.xxxxxx"
-     * 调用点: AnalysisService.prepareState / restoreState
+     * 调用点: 工具族与 Provider 层按需转换（筹码/基本面/指数/技术指标等）
      */
     public static String toSecid(String code) {
         if (code == null || code.isBlank()) {

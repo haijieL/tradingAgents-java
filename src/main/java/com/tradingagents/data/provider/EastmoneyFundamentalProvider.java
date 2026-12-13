@@ -19,11 +19,9 @@ import java.math.RoundingMode;
  *   ZZCJLL=总资产净利率(%) LD=流动比率 SD=速动比率 XJLLB=现金比率(货币资金/流动负债)
  *   金融类公司没有流动/速动/现金比率，三项为 null
  *
- * 调用点: AnalysisService.prepareState / restoreState
+ * 调用点: ChinaFundamentalsTool.getStockFundamentalsUnified
  *   var fd = fundamentalProvider.fetchFundamentalData(secid)   // 返回对象含 public 字段 industry
- *   fundamentalProvider.buildFundamentalContext(fd)            // 复用同一份快照构建上下文
- *   fundamentalProvider.buildRiskContext(fd)
- *   (快照只拉一次, 上下文构建复用 fd, 避免单次分析重复请求东财触发风控)
+ *   (基本面报告文本由工具基于 fd 自行构建, 本类不产出上下文)
  */
 @Slf4j
 @Component
@@ -63,25 +61,6 @@ public class EastmoneyFundamentalProvider {
         public BigDecimal quickRatio;         // 速动比率
         public BigDecimal cashRatio;          // 现金比率 (货币资金/流动负债)
         public BigDecimal operatingRevenueYi; // 营业收入 (亿元, 最新报告期累计)
-    }
-
-    /**
-     * 构建基本面上下文文本 (复用调用方已拉取的快照)
-     */
-    public String buildFundamentalContext(FundamentalData fd) {
-        if (fd == null) return null;
-
-        StringBuilder sb = new StringBuilder("=== 基本面数据 ===\n\n");
-        sb.append("股票: ").append(fd.name).append("(").append(fd.code).append(")\n");
-        sb.append("所属行业: ").append(fd.industry == null || fd.industry.isBlank() ? "未知" : fd.industry).append("\n");
-        if (fd.totalMarketCapYi != null) sb.append("总市值: ").append(fd.totalMarketCapYi).append(" 亿元\n");
-        if (fd.floatMarketCapYi != null) sb.append("流通市值: ").append(fd.floatMarketCapYi).append(" 亿元\n");
-        if (fd.peTtm != null) sb.append("市盈率: ").append(fd.peTtm).append("\n");
-        if (fd.pb != null) sb.append("市净率: ").append(fd.pb).append("\n");
-        if (fd.roe != null) sb.append("ROE: ").append(fd.roe).append("%\n");
-        if (fd.grossMargin != null) sb.append("毛利率: ").append(fd.grossMargin).append("%\n");
-        if (fd.netMargin != null) sb.append("净利率: ").append(fd.netMargin).append("%\n");
-        return sb.toString();
     }
 
     /**
@@ -133,37 +112,6 @@ public class EastmoneyFundamentalProvider {
         } catch (Exception e) {
             log.warn("fetchMainFinance failed for {}: {}", fd.code, e.getMessage());
         }
-    }
-
-    /**
-     * 构建风控上下文 (波动率视角的估值风险提示, 复用调用方已拉取的快照)
-     */
-    public String buildRiskContext(FundamentalData fd) {
-        if (fd == null) return null;
-
-        StringBuilder sb = new StringBuilder("=== 风险评估数据 ===\n\n");
-        if (fd.peTtm != null) {
-            sb.append("估值水位: 市盈率 ").append(fd.peTtm);
-            if (fd.peTtm.signum() > 0 && fd.peTtm.doubleValue() > 60) {
-                sb.append(" — 偏高，需警惕估值回落风险");
-            } else if (fd.peTtm.signum() > 0 && fd.peTtm.doubleValue() < 15) {
-                sb.append(" — 处于低位，估值风险相对可控");
-            }
-            sb.append("\n");
-        }
-        if (fd.pb != null) {
-            sb.append("市净率: ").append(fd.pb)
-                    .append(fd.pb.doubleValue() > 8 ? " — 破净风险低但存在高溢价" : "").append("\n");
-        }
-        if (fd.totalMarketCapYi != null) {
-            sb.append("市值规模: ").append(fd.totalMarketCapYi).append(" 亿元");
-            if (fd.totalMarketCapYi.doubleValue() < 50) {
-                sb.append(" — 小盘股，波动与流动性风险较高");
-            }
-            sb.append("\n");
-        }
-        sb.append("提示: 以上为静态估值快照，请结合K线波动率与大盘情绪综合评估\n");
-        return sb.toString();
     }
 
     // ===== 解析工具 =====

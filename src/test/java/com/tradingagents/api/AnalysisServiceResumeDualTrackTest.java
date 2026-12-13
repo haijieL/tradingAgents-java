@@ -16,12 +16,6 @@ import com.tradingagents.core.graph.ReactAgentNodeFactory;
 import com.tradingagents.core.graph.RunMetrics;
 import com.tradingagents.core.graph.SaaGraphRunner;
 import com.tradingagents.core.graph.StageSpec;
-import com.tradingagents.data.provider.ClsTelegraphProvider;
-import com.tradingagents.data.provider.EastmoneyDataProvider;
-import com.tradingagents.data.provider.EastmoneyFundamentalProvider;
-import com.tradingagents.data.provider.EastmoneyNewsProvider;
-import com.tradingagents.data.provider.MarketSentimentProvider;
-import com.tradingagents.data.provider.TencentDataProvider;
 import com.tradingagents.data.service.MarketDataService;
 import com.tradingagents.memory.AgentMemoryService;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,16 +57,6 @@ class AnalysisServiceResumeDualTrackTest {
 
     @Mock
     private MarketDataService marketDataService;
-    @Mock
-    private EastmoneyNewsProvider newsProvider;
-    @Mock
-    private EastmoneyFundamentalProvider fundamentalProvider;
-    @Mock
-    private MarketSentimentProvider sentimentProvider;
-    @Mock
-    private ClsTelegraphProvider clsProvider;
-    @Mock
-    private TencentDataProvider tencentProvider;
     @Mock
     private AnalysisReportRepository reportRepository;
     @Mock
@@ -140,9 +124,8 @@ class AnalysisServiceResumeDualTrackTest {
                         node("news_analyst", "消息面分析师", "ANALYST_NEWS", 2)));
         pipelineService = org.mockito.Mockito.spy(
                 new PipelineService(nodeRepository, agentFactory));
-        service = new AnalysisService(pipelineService, marketDataService, newsProvider, fundamentalProvider,
-                sentimentProvider, clsProvider, tencentProvider, reportRepository, checkpointRepository,
-                memoryService, jsonMapper);
+        service = new AnalysisService(pipelineService, marketDataService, reportRepository,
+                checkpointRepository, memoryService, jsonMapper);
     }
     private AnalysisReport newReport(String fingerprint) {
         AnalysisReport report = new AnalysisReport();

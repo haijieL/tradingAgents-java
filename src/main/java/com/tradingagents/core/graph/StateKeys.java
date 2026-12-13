@@ -21,7 +21,7 @@ public final class StateKeys {
     public static final String ANALYSIS_TIME = "analysis_time";
     public static final String ENABLED_AGENTS = "enabled_agents";
 
-    // ===== 数据准备上下文（与原 contextData 键名一致） =====
+    // ===== 分析数据键（执行链不再预取写入；常量保留供模板可选键与 CIO 预留模板引用） =====
     public static final String KLINE_CONTEXT = "kline_context";
     public static final String TECHNICAL_INDICATORS = "technical_indicators";
     public static final String VOLUME_PRICE_CONTEXT = "volume_price_context";
@@ -66,16 +66,6 @@ public final class StateKeys {
             Map.entry(STOCK_NAME, KeyStrategy.REPLACE),
             Map.entry(ANALYSIS_TIME, KeyStrategy.REPLACE),
             Map.entry(ENABLED_AGENTS, KeyStrategy.REPLACE),
-            Map.entry(KLINE_CONTEXT, KeyStrategy.REPLACE),
-            Map.entry(TECHNICAL_INDICATORS, KeyStrategy.REPLACE),
-            Map.entry(VOLUME_PRICE_CONTEXT, KeyStrategy.REPLACE),
-            Map.entry(FUNDAMENTAL_DATA, KeyStrategy.REPLACE),
-            Map.entry(NEWS_CONTEXT, KeyStrategy.REPLACE),
-            Map.entry(MARKET_SENTIMENT_CONTEXT, KeyStrategy.REPLACE),
-            Map.entry(SECTOR_CONTEXT, KeyStrategy.REPLACE),
-            Map.entry(INDEX_TREND_CONTEXT, KeyStrategy.REPLACE),
-            Map.entry(MACRO_NEWS_CONTEXT, KeyStrategy.REPLACE),
-            Map.entry(RISK_DATA, KeyStrategy.REPLACE),
             Map.entry(RECALLED_MEMORIES, KeyStrategy.REPLACE),
             Map.entry(MARKET_REPORT, KeyStrategy.REPLACE),
             Map.entry(NEWS_REPORT, KeyStrategy.REPLACE),

@@ -18,12 +18,6 @@ import com.tradingagents.core.graph.StageSpec;
 import com.tradingagents.core.graph.StateKeys;
 import com.tradingagents.core.state.AgentState;
 import com.tradingagents.data.entity.StockInfo;
-import com.tradingagents.data.provider.EastmoneyDataProvider;
-import com.tradingagents.data.provider.EastmoneyFundamentalProvider;
-import com.tradingagents.data.provider.EastmoneyNewsProvider;
-import com.tradingagents.data.provider.MarketSentimentProvider;
-import com.tradingagents.data.provider.ClsTelegraphProvider;
-import com.tradingagents.data.provider.TencentDataProvider;
 import com.tradingagents.data.service.MarketDataService;
 import com.tradingagents.memory.AgentMemoryService;
 import org.slf4j.Logger;
@@ -39,7 +33,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * 分析服务 - 编排数据准备 + RAG经验召回 + 单图执行（SAA StateGraph）+ 断点续连 + 报告持久化。
+ * 分析服务 - 编排股票注册 + RAG经验召回 + 单图执行（SAA StateGraph）+ 断点续连 + 报告持久化。
+ * 分析数据不预取：四分析师在图执行中经绑定工具自查取数（pipeline_node.tool_keys）。
  * 断点双轨：native 轨 = SAA 框架级边界 checkpoint + withResume 续跑（指纹护栏拒绝异构图）；
  * 快照轨 = analysis_report.stage + state_snapshot JSON（键名与旧快照兼容），resume 通过入口
  * 条件边路由（StateKeys.RESUME_STAGE）跳过已完成阶段——旧报告无 checkpoint 行时行为不变。
@@ -51,11 +46,6 @@ public class AnalysisService {
 
     private final PipelineService pipelineService;
     private final MarketDataService marketDataService;
-    private final EastmoneyNewsProvider newsProvider;
-    private final EastmoneyFundamentalProvider fundamentalProvider;
-    private final MarketSentimentProvider sentimentProvider;
-    private final ClsTelegraphProvider clsProvider;
-    private final TencentDataProvider tencentProvider;
     private final AnalysisReportRepository reportRepository;
     private final GraphCheckpointRepository checkpointRepository;
     private final AgentMemoryService memoryService;
@@ -64,22 +54,12 @@ public class AnalysisService {
 
     public AnalysisService(PipelineService pipelineService,
                            MarketDataService marketDataService,
-                           EastmoneyNewsProvider newsProvider,
-                           EastmoneyFundamentalProvider fundamentalProvider,
-                           MarketSentimentProvider sentimentProvider,
-                           ClsTelegraphProvider clsProvider,
-                           TencentDataProvider tencentProvider,
                            AnalysisReportRepository reportRepository,
                            GraphCheckpointRepository checkpointRepository,
                            AgentMemoryService memoryService,
                            JsonMapper jsonMapper) {
         this.pipelineService = pipelineService;
         this.marketDataService = marketDataService;
-        this.newsProvider = newsProvider;
-        this.fundamentalProvider = fundamentalProvider;
-        this.sentimentProvider = sentimentProvider;
-        this.clsProvider = clsProvider;
-        this.tencentProvider = tencentProvider;
         this.reportRepository = reportRepository;
         this.checkpointRepository = checkpointRepository;
         this.memoryService = memoryService;
@@ -334,36 +314,23 @@ public class AnalysisService {
         return sb.toString();
     }
 
-    /** resume 重载上下文的K线条数 */
-    private static final int RESUME_KLINE_DAYS = 120;
-
     /**
-     * 数据准备 - 注册股票 + K线同步 + 市场上下文装载 + RAG经验记忆召回
+     * 数据准备 - 注册股票 + RAG经验记忆召回（分析数据不预取，行情/新闻/基本面/情绪
+     * 由四分析师在图执行中经绑定工具自查；K线同步内嵌在市场面工具的读取路径上）
      */
     private AgentState prepareState(AnalysisRequest request, Consumer<GraphEvent> listener) {
         String code = request.stockCode();
-        int days = request.getKlineDaysOrDefault();
 
-        // 1. 注册股票 + 确保多级别K线可用 (库优先: 数量充足且不陈旧才跳过东财同步)
+        // 1. 注册股票（stock_info 名称/行业是提示词与召回 query 的标识来源）
         StockInfo stockInfo = marketDataService.registerStock(code);
-        marketDataService.ensureKlineData(code, days);
-        if (!marketDataService.hasKlineData(code)) {
-            log.warn("No kline data available for {} - Eastmoney API may be unreachable", code);
-            if (listener != null) {
-                listener.accept(GraphEvent.warning(code, "K线数据同步失败（东方财富API可能暂时不可达），分析结果可能不准确"));
-            }
-        }
 
         AgentState state = new AgentState(code);
         state.setStockName(stockInfo.getName());
         state.setEnabledAgents(request.enabledAgents());
 
-        // 2-9. 行情/消息面/基本面/风控/情绪/宏观上下文（与 resume 共用同一装载器）
-        loadMarketContexts(state, code, stockInfo.getName(), days, listener);
-
-        // 10. RAG经验记忆召回 (动态情境query + 两层召回: 同股票经验 + 跨股票教训)
+        // 2. RAG经验记忆召回 (两层召回: 同股票经验 + 跨股票教训)
         try {
-            String recallQuery = buildRecallQuery(code, stockInfo.getName(), state);
+            String recallQuery = buildRecallQuery(code, stockInfo);
             String memories = memoryService.recallRelevantMemories(code, recallQuery, 4);
             if (memories != null && !memories.isBlank()) {
                 state.putContext(StateKeys.RECALLED_MEMORIES, memories);
@@ -376,119 +343,6 @@ public class AnalysisService {
         }
 
         return state;
-    }
-
-    /**
-     * 市场/消息面/基本面上下文装载——首跑与 resume 共用同一口径：同一批数据源、同一构建函数。
-     * 各数据源独立容错：单个源失败仅影响本项，上下文键写占位文本（模板条件段渲染失败说明而非静默缺失），
-     * listener 可用时补发 DATA_WARNING。
-     */
-    private void loadMarketContexts(AgentState state, String code, String stockName, int days,
-                                    Consumer<GraphEvent> listener) {
-        String secid = EastmoneyDataProvider.toSecid(code);
-
-        // 多级别K线上下文 (日线+周线+月线)
-        state.putContext(StateKeys.KLINE_CONTEXT, marketDataService.buildMultiTimeframeContext(code, days));
-
-        // 多级别技术指标 (日线+周线+月线)
-        state.putContext(StateKeys.TECHNICAL_INDICATORS, marketDataService.buildMultiTimeframeIndicators(code, days));
-
-        // 量价关系数据
-        String volumePrice = marketDataService.buildVolumePriceContext(code, days);
-        if (volumePrice != null) {
-            state.putContext(StateKeys.VOLUME_PRICE_CONTEXT, volumePrice);
-        }
-
-        // 新闻数据 (个股+行业近一周)
-        try {
-            String newsContext = newsProvider.buildNewsContext(code, stockName);
-            if (newsContext != null) {
-                state.putContext(StateKeys.NEWS_CONTEXT, newsContext);
-                log.info("News context loaded for {}: {} chars", code, newsContext.length());
-            }
-        } catch (Exception e) {
-            dataSourceFailed(state, listener, code, "新闻", e.getMessage(), StateKeys.NEWS_CONTEXT);
-        }
-
-        // 基本面数据 (估值+财务指标) + 风控数据 — 同一份快照复用, 单次装载只请求东财一次
-        String industry = "";
-        try {
-            var fd = fundamentalProvider.fetchFundamentalData(secid);
-            if (fd != null) {
-                String fundamentalContext = fundamentalProvider.buildFundamentalContext(fd);
-                if (fundamentalContext != null) {
-                    state.putContext(StateKeys.FUNDAMENTAL_DATA, fundamentalContext);
-                    log.info("Fundamental data loaded for {}", code);
-                }
-                if (fd.industry != null) {
-                    industry = fd.industry;   // 供板块过滤使用
-                }
-                String riskContext = fundamentalProvider.buildRiskContext(fd);
-                if (riskContext != null) {
-                    state.putContext(StateKeys.RISK_DATA, riskContext);
-                }
-            } else {
-                dataSourceFailed(state, listener, code, "基本面", "接口无数据",
-                        StateKeys.FUNDAMENTAL_DATA, StateKeys.RISK_DATA);
-            }
-        } catch (Exception e) {
-            dataSourceFailed(state, listener, code, "基本面/风控", e.getMessage(),
-                    StateKeys.FUNDAMENTAL_DATA, StateKeys.RISK_DATA);
-        }
-
-        // 全市场情绪数据 (涨跌家数) + 板块数据
-        try {
-            String sentimentContext = sentimentProvider.buildSentimentContext();
-            if (sentimentContext != null) {
-                state.putContext(StateKeys.MARKET_SENTIMENT_CONTEXT, sentimentContext);
-                log.info("Market sentiment context loaded");
-            } else {
-                dataSourceFailed(state, listener, code, "市场情绪", "无可用数据", StateKeys.MARKET_SENTIMENT_CONTEXT);
-            }
-            String sectorContext = sentimentProvider.buildSectorContext(industry);
-            if (sectorContext != null) {
-                state.putContext(StateKeys.SECTOR_CONTEXT, sectorContext);
-            }
-        } catch (Exception e) {
-            dataSourceFailed(state, listener, code, "市场情绪/板块", e.getMessage(),
-                    StateKeys.MARKET_SENTIMENT_CONTEXT, StateKeys.SECTOR_CONTEXT);
-        }
-
-        // 大盘指数近期走势
-        try {
-            String indexContext = tencentProvider.buildIndexTrendContext();
-            if (indexContext != null) {
-                state.putContext(StateKeys.INDEX_TREND_CONTEXT, indexContext);
-            } else {
-                dataSourceFailed(state, listener, code, "大盘指数", "无数据", StateKeys.INDEX_TREND_CONTEXT);
-            }
-        } catch (Exception e) {
-            dataSourceFailed(state, listener, code, "大盘指数", e.getMessage(), StateKeys.INDEX_TREND_CONTEXT);
-        }
-
-        // 财联社宏观快讯 (近 24 小时回看：重要快讯+最新动态，供消息面 Agent 做宏观大势分析)
-        try {
-            String macroNewsContext = clsProvider.buildMacroNewsContext();
-            if (macroNewsContext != null) {
-                state.putContext(StateKeys.MACRO_NEWS_CONTEXT, macroNewsContext);
-                log.info("Macro news context loaded ({} chars)", macroNewsContext.length());
-            }
-        } catch (Exception e) {
-            dataSourceFailed(state, listener, code, "宏观快讯", e.getMessage(), StateKeys.MACRO_NEWS_CONTEXT);
-        }
-    }
-
-    /** 数据源失败兜底：上下文键写占位文本（模板 {{if}} 段渲染失败说明而非静默缺失），listener 可用时补发 DATA_WARNING */
-    private void dataSourceFailed(AgentState state, Consumer<GraphEvent> listener, String code,
-                                  String item, String reason, String... contextKeys) {
-        String placeholder = "（本项数据获取失败：" + (reason == null || reason.isBlank() ? "原因未知" : reason) + "）";
-        for (String key : contextKeys) {
-            state.putContext(key, placeholder);
-        }
-        log.warn("[{}] {} 数据获取失败: {}", code, item, reason);
-        if (listener != null) {
-            listener.accept(GraphEvent.warning(code, item + "获取失败，本项分析将缺少该数据"));
-        }
     }
 
     // ===== 状态序列化/反序列化（快照 JSON 键名不变，旧快照兼容） =====
@@ -567,9 +421,6 @@ public class AnalysisService {
             }
         }
 
-        // 重新加载数据上下文 (数据可能已更新)——与首跑共用同一装载器、同一口径
-        loadMarketContexts(state, report.getStockCode(), report.getStockName(), RESUME_KLINE_DAYS, listener);
-
         return state;
     }
 
@@ -601,19 +452,15 @@ public class AnalysisService {
 
     /**
      * 构建结构化市场情境快照（用于记忆存储）
-     * 包含技术指标摘要 + 市场情绪，比原来的纯文本截断更有语义价值
+     * 技术面取技术面分析师报告（市场数据在图执行中由工具获取并沉淀为研报），加研究判断
      */
     private String buildSituationSnapshot(Map<String, Object> data) {
         StringBuilder sb = new StringBuilder();
         sb.append("时间: ").append(StateKeys.str(data, StateKeys.ANALYSIS_TIME)).append("\n");
 
-        String indicators = StateKeys.str(data, StateKeys.TECHNICAL_INDICATORS);
-        if (indicators != null && !indicators.isBlank()) {
-            sb.append("技术面: ").append(truncate(indicators, 300)).append("\n");
-        }
-        String sentiment = StateKeys.str(data, StateKeys.MARKET_SENTIMENT_CONTEXT);
-        if (sentiment != null && !sentiment.isBlank()) {
-            sb.append("市场情绪: ").append(truncate(sentiment, 150)).append("\n");
+        String marketReport = StateKeys.str(data, StateKeys.MARKET_REPORT);
+        if (marketReport != null && !marketReport.isBlank()) {
+            sb.append("技术面: ").append(truncate(marketReport, 300)).append("\n");
         }
         String researchDecision = StateKeys.str(data, StateKeys.RESEARCH_DECISION);
         if (researchDecision != null) {
@@ -623,24 +470,14 @@ public class AnalysisService {
     }
 
     /**
-     * 动态生成召回query - 基于当前市场情境而非固定文本
-     * 从已加载的技术指标和市场情绪中提取关键特征
+     * 召回 query：股票标识 + 行业（语义锚点是股票与行业本身；
+     * 分析数据不预取，行情语义由存储侧的研报情境承载）
      */
-    private String buildRecallQuery(String code, String name, AgentState state) {
-        StringBuilder query = new StringBuilder();
-        query.append("股票").append(code).append("(").append(name).append(") ");
-
-        String indicators = state.getContext(StateKeys.TECHNICAL_INDICATORS);
-        if (indicators != null && !indicators.isBlank()) {
-            query.append(truncate(indicators, 250)).append(" ");
-        }
-        String sentiment = state.getContext(StateKeys.MARKET_SENTIMENT_CONTEXT);
-        if (sentiment != null && !sentiment.isBlank()) {
-            query.append(truncate(sentiment, 100));
-        }
-
-        String result = query.toString().trim();
-        return result.length() > 500 ? result.substring(0, 500) : result;
+    private String buildRecallQuery(String code, StockInfo stockInfo) {
+        String industry = stockInfo.getIndustry();
+        String query = "股票" + code + "(" + stockInfo.getName() + ")"
+                + (industry == null || industry.isBlank() ? "" : " " + industry);
+        return query.length() > 500 ? query.substring(0, 500) : query;
     }
 
     /**

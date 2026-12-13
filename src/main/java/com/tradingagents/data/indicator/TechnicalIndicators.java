@@ -145,7 +145,7 @@ public final class TechnicalIndicators {
 
     /**
      * 生成单级别 K 线的技术指标摘要文本
-     * 供 MarketDataService.buildIndicatorSummary / buildMultiTimeframeIndicators 使用
+     * 供 MarketDataService.buildIndicatorSummary 使用
      */
     public static String summarize(String levelName, List<KlineDaily> klines) {
         if (klines == null || klines.size() < 10) {
