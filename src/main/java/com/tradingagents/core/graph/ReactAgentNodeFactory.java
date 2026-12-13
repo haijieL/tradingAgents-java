@@ -9,11 +9,16 @@ import com.tradingagents.api.dto.TradeDecision;
 import com.tradingagents.api.entity.PipelineNode;
 import com.tradingagents.config.AgentModelConfigService;
 import com.tradingagents.model.ModelClientResolver;
+import com.tradingagents.tools.registry.ToolRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * 集中「pipeline_node 配置 → ReactAgent」的构建逻辑。
@@ -35,15 +40,18 @@ public class ReactAgentNodeFactory {
 
     private final ModelClientResolver modelClientResolver;
     private final AgentModelConfigService configService;
+    private final ToolRegistry toolRegistry;
     private final ClsTelegraphTool clsTelegraphTool;
     private final int toolMaxCalls;   // 单工具单轮上限
 
     public ReactAgentNodeFactory(ModelClientResolver modelClientResolver,
                                  AgentModelConfigService configService,
+                                 ToolRegistry toolRegistry,
                                  ClsTelegraphTool clsTelegraphTool,
                                  @Value("${trading.agent.tool-max-calls:3}") int toolMaxCalls) {
         this.modelClientResolver = modelClientResolver;
         this.configService = configService;
+        this.toolRegistry = toolRegistry;
         this.clsTelegraphTool = clsTelegraphTool;
         this.toolMaxCalls = toolMaxCalls;
     }
@@ -79,10 +87,34 @@ public class ReactAgentNodeFactory {
                 .systemPrompt(config.getSystemPrompt())
                 .model(modelClientResolver.resolveChatModel(config.getNodeKey()));
 
-        if ("ANALYST_NEWS".equals(config.getContextType())) {
-            b.tools(ToolCallbacks.from(clsTelegraphTool));   // 工具路由与现状一致
+        ToolCallback[] tools = resolveTools(config);
+        if (tools.length > 0) {
+            b.tools(tools);
+            log.debug("节点 [{}] 绑定工具: {}", config.getNodeKey(),
+                    Arrays.stream(tools).map(t -> t.getToolDefinition().name()).toList());
         }
         return b;
+    }
+
+    /**
+     * 节点工具绑定：结构化节点吃研报文本做裁决，一律不挂工具；
+     * 文本节点按 tool_keys（逗号分隔的 @Tool 方法名）从花名册组装，
+     * 未登记的 ID 跳过（花名册记 warn）；未配置时按 contextType 默认绑定
+     * （消息面挂财联社快讯工具，其余不挂）。
+     */
+    ToolCallback[] resolveTools(PipelineNode config) {
+        if (isStructuredNode(config)) {
+            return new ToolCallback[0];
+        }
+        String raw = config.getToolKeys();
+        if (raw == null || raw.isBlank()) {
+            return "ANALYST_NEWS".equals(config.getContextType())
+                    ? ToolCallbacks.from(clsTelegraphTool)
+                    : new ToolCallback[0];
+        }
+        List<String> ids = Arrays.stream(raw.split(",")).map(String::trim)
+                .filter(s -> !s.isEmpty()).toList();
+        return toolRegistry.resolveCallbacks(ids).toArray(ToolCallback[]::new);
     }
 
     private Interceptor propagateErrors(PipelineNode config) {

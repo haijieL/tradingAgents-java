@@ -30,7 +30,7 @@ public final class PromptTemplates {
             StateKeys.MACRO_NEWS_CONTEXT, StateKeys.RECALLED_MEMORIES,
             StateKeys.MARKET_REPORT, StateKeys.NEWS_REPORT, StateKeys.SOCIAL_REPORT,
             StateKeys.FUNDAMENTAL_REPORT, StateKeys.RESEARCH_DECISION, StateKeys.TRADE_DECISION,
-            StateKeys.FINAL_DECISION, "debate_history_text");
+            StateKeys.FINAL_DECISION, "debate_history_text", "analysis_date");
 
     private static final TemplateRenderer RENDERER = SaaStTemplateRenderer.builder()
             .startDelimiter("{{").endDelimiter("}}")
@@ -60,6 +60,8 @@ public final class PromptTemplates {
             }
         }
         vars.put("debate_history_text", debateHistoryText(data));
+        // 分析日期（analysis_time 的日期部分）：模板里做「分析日期：YYYY-MM-DD」标识用
+        vars.put("analysis_date", analysisDate(data));
         // 裁定键缺失时渲染「（无）」（ST4 的 null= 选项被校验器误判不可用，见契约测试）
         vars.put("research_decision_or_empty", orEmpty(data, StateKeys.RESEARCH_DECISION));
         vars.put("trade_decision_or_empty", orEmpty(data, StateKeys.TRADE_DECISION));
@@ -85,5 +87,14 @@ public final class PromptTemplates {
             return String.join("\n\n---\n\n", (List<String>) list);
         }
         return null;
+    }
+
+    /** 分析时间 → 日期字符串（YYYY-MM-DD）；时间缺失返回 null（模板渲染为空段） */
+    private static String analysisDate(Map<String, Object> data) {
+        Object time = data.get(StateKeys.ANALYSIS_TIME);
+        if (time instanceof java.time.LocalDateTime ldt) {
+            return ldt.toLocalDate().toString();
+        }
+        return time != null ? time.toString() : null;
     }
 }

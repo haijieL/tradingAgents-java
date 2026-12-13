@@ -40,6 +40,10 @@ public class PipelineNode {
     @Column(name = "user_prompt_template", columnDefinition = "TEXT")
     private String userPromptTemplate;
 
+    /** 绑定的工具 ID 列表（逗号分隔，即 @Tool 方法名）；空=按 contextType 默认绑定 */
+    @Column(name = "tool_keys", length = 500)
+    private String toolKeys;
+
     /** 阶段序号 - 相同值并行执行 */
     @Column(nullable = false)
     private Integer stageOrder;
