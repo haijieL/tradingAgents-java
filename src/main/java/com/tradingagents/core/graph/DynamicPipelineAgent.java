@@ -16,7 +16,9 @@ import java.util.Map;
  *
  * 生命周期由编排层（PipelineService 的节点包装动作）驱动：SSE 事件、计时、异常→nodeError
  * 均在包装动作内；真实 token 计量由 {@link UsageRecordingInterceptor}（构建于 agentFactory）
- * 在模型调用层累计。本类 invoke 失败时真实抛异常（文本节点由
+ * 在模型调用层累计。运行期附件 {@link GraphRunContext}（事件出口/度量）随本类进入工厂——
+ * 工具遥测需要它，且工具执行在框架调度线程上（与节点动作线程不同），必须显式传引用。
+ * 本类 invoke 失败时真实抛异常（文本节点由
  * ReactAgentNodeFactory 挂 ModelFallbackInterceptor 翻转伪成功语义）。
  */
 public class DynamicPipelineAgent {
@@ -26,12 +28,12 @@ public class DynamicPipelineAgent {
 
     private final PipelineNode config;
     private final ReactAgentNodeFactory agentFactory;
-    private final RunMetrics metrics;
+    private final GraphRunContext run;
 
-    public DynamicPipelineAgent(PipelineNode config, ReactAgentNodeFactory agentFactory, RunMetrics metrics) {
+    public DynamicPipelineAgent(PipelineNode config, ReactAgentNodeFactory agentFactory, GraphRunContext run) {
         this.config = config;
         this.agentFactory = agentFactory;
-        this.metrics = metrics;
+        this.run = run;
     }
 
     public String getId() { return config.getNodeKey(); }
@@ -46,7 +48,7 @@ public class DynamicPipelineAgent {
 
         String userPrompt = PromptTemplates.render(config.getNodeKey(), config.getUserPromptTemplate(), data);
 
-        ReactAgent agent = agentFactory.create(config, metrics);
+        ReactAgent agent = agentFactory.create(config, run);
         Map<String, Object> writes = new LinkedHashMap<>();
         String response;
         if (ReactAgentNodeFactory.isStructuredNode(config)) {
@@ -82,7 +84,7 @@ public class DynamicPipelineAgent {
             log.warn("PipelineAgent [{}] structured output failed, falling back to plain text: {}",
                     getId(), e.getMessage());
         }
-        return agentFactory.createTextOnly(config, metrics).call(userPrompt).getText();
+        return agentFactory.createTextOnly(config, run).call(userPrompt).getText();
     }
 
     /** 原 handleOutput 的路由表；未知 contextType 保留原 fallback 链语义（读当前状态判定） */

@@ -34,7 +34,7 @@ class ToolCallTelemetryTest {
 
     @Test
     void boundChannelEmitsToolCallEventAndLogs() {
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getStockNewsUnified", "新闻结果"), "news_analyst", run);
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getStockNewsUnified", "新闻结果"), "news_analyst", "消息面分析师", run);
 
         String out = telemetry.call("{\"keyword\":\"茅台\"}");
 
@@ -43,7 +43,7 @@ class ToolCallTelemetryTest {
         GraphEvent event = emitted.get(0);
         assertThat(event.type()).isEqualTo(GraphEvent.EventType.NODE_TOOL_CALL);
         assertThat(event.nodeId()).isEqualTo("news_analyst");
-        assertThat(event.nodeName()).isEqualTo("getStockNewsUnified");
+        assertThat(event.nodeName()).isEqualTo("消息面分析师 · getStockNewsUnified");
         assertThat(event.data())
                 .contains("\"tool\":\"getStockNewsUnified\"")
                 .contains("\"durationMs\":")
@@ -52,7 +52,7 @@ class ToolCallTelemetryTest {
 
     @Test
     void unboundChannelStillExecutesWithoutEvent() {
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMarketBreadth", "宽度数据"), "social_analyst", null);
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMarketBreadth", "宽度数据"), "social_analyst", "情绪面分析师", null);
 
         String out = telemetry.call("{}");
 
@@ -62,19 +62,19 @@ class ToolCallTelemetryTest {
 
     @Test
     void toolContextOverloadDelegatesAndEmits() {
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMacroNews", "快讯"), "news_analyst", run);
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(stub("getMacroNews", "快讯"), "news_analyst", "消息面分析师", run);
 
         String out = telemetry.call("{}", new ToolContext(java.util.Map.of()));
 
         assertThat(out).isEqualTo("快讯");
         assertThat(emitted).hasSize(1);
-        assertThat(emitted.get(0).nodeName()).isEqualTo("getMacroNews");
+        assertThat(emitted.get(0).nodeName()).isEqualTo("消息面分析师 · getMacroNews");
     }
 
     @Test
     void definitionAndMetadataDelegateToInner() {
         ToolCallback inner = stub("getSectorData", "板块");
-        ToolCallTelemetry telemetry = new ToolCallTelemetry(inner, "social_analyst", run);
+        ToolCallTelemetry telemetry = new ToolCallTelemetry(inner, "social_analyst", "情绪面分析师", run);
 
         assertThat(telemetry.getToolDefinition()).isSameAs(inner.getToolDefinition());
         assertThat(telemetry.getToolDefinition().name()).isEqualTo("getSectorData");

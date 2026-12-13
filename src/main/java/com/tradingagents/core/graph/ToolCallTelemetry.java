@@ -9,8 +9,11 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 
 /**
- * 工具调用遥测装饰器：包裹节点绑定的 ToolCallback，为每次调用计时、打一行日志，
- * 并经 {@link ToolCallChannel} 向本次执行发 NODE_TOOL_CALL 事件（未绑定通道时只记日志）。
+ * 工具调用遥测装饰器：包裹节点绑定的 ToolCallback，为每次调用计时、打一行日志、
+ * 经本次执行的 {@link GraphRunContext} 发 NODE_TOOL_CALL 事件（run 为 null 时只记日志）。
+ * run 由节点构建链显式传入而非 ThreadLocal——工具执行在框架调度线程上
+ * （实测 boundedElastic），与绑定通道的节点动作线程不同，线程本地取不到值。
+ * 装饰对象每次节点执行随 ReactAgent 重建，run 天然与执行一一对应，无跨运行串台。
  * 工具失败不在此处兜底——工具实现内部自捕获并返回错误文案，此处的异常即真实异常。
  */
 final class ToolCallTelemetry implements ToolCallback {
@@ -19,10 +22,14 @@ final class ToolCallTelemetry implements ToolCallback {
 
     private final ToolCallback delegate;
     private final String nodeId;
+    private final String displayName;
+    private final GraphRunContext run;
 
-    ToolCallTelemetry(ToolCallback delegate, String nodeId) {
+    ToolCallTelemetry(ToolCallback delegate, String nodeId, String displayName, GraphRunContext run) {
         this.delegate = delegate;
         this.nodeId = nodeId;
+        this.displayName = displayName;
+        this.run = run;
     }
 
     @Override
@@ -55,9 +62,8 @@ final class ToolCallTelemetry implements ToolCallback {
         String tool = delegate.getToolDefinition().name();
         int resultChars = result == null ? 0 : result.length();
         log.info("Tool call [{}] tool={} durationMs={} resultChars={}", nodeId, tool, durationMs, resultChars);
-        GraphRunContext run = ToolCallChannel.current();
         if (run != null) {
-            run.emit(GraphEvent.nodeToolCall(nodeId, tool, durationMs, resultChars));
+            run.emit(GraphEvent.nodeToolCall(nodeId, displayName + " · " + tool, tool, durationMs, resultChars));
         }
     }
 }

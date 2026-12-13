@@ -38,11 +38,12 @@ public record GraphEvent(
         return new GraphEvent(EventType.NODE_START, nodeId, nodeName, null, LocalDateTime.now());
     }
 
-    /** 节点内单次工具调用：nodeId=所属节点, nodeName=工具ID, data=耗时/返回长度 JSON */
-    public static GraphEvent nodeToolCall(String nodeId, String toolName, long durationMs, int resultChars) {
-        String data = "{\"tool\":\"" + toolName + "\",\"durationMs\":" + durationMs
+    /** 节点内单次工具调用：nodeId=所属节点, nodeName=「显示名 · 工具ID」行文本, data=耗时/返回长度 JSON */
+    public static GraphEvent nodeToolCall(String nodeId, String label, String tool,
+                                          long durationMs, int resultChars) {
+        String data = "{\"tool\":\"" + tool + "\",\"durationMs\":" + durationMs
                 + ",\"resultChars\":" + resultChars + "}";
-        return new GraphEvent(EventType.NODE_TOOL_CALL, nodeId, toolName, data, LocalDateTime.now());
+        return new GraphEvent(EventType.NODE_TOOL_CALL, nodeId, label, data, LocalDateTime.now());
     }
 
     public static GraphEvent nodeComplete(String nodeId, String nodeName, String output) {

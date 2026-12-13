@@ -67,31 +67,45 @@ public class EastmoneyFundamentalProvider {
      * 拉取原始基本面数据 (供 AnalysisService 取 industry)
      */
     public FundamentalData fetchFundamentalData(String secid) {
-        try {
-            JsonNode root = JsonHttpClient.getJson(String.format(SNAPSHOT_URL, secid));
-            JsonNode data = root.path("data");
-            if (data.isMissingNode() || data.isNull()) return null;
-
-            FundamentalData fd = new FundamentalData();
-            fd.code = data.path("f57").asText("");
-            fd.name = data.path("f58").asText("");
-            fd.industry = readText(data, "f127");
-            fd.totalMarketCapYi = readYi(data, "f116");
-            fd.floatMarketCapYi = readYi(data, "f117");
-            fd.peTtm = readScaled(data, "f164");
-            fd.peStatic = readScaled(data, "f163");
-            fd.pb = readScaled(data, "f167");
-            fd.roe = readDecimal(data, "f173");
-            fd.grossMargin = readDecimal(data, "f186");
-            fd.netMargin = readDecimal(data, "f187");
-            fd.debtToAsset = readDecimal(data, "f188");
-            fd.operatingRevenueYi = readYi(data, "f183");
-            fillRatios(fd);
-            return fd;
-        } catch (Exception e) {
-            log.warn("fetchFundamentalData failed for {}: ", secid, e);
-            return null;
+        // 快照请求失败/空 data 均视为疑似限流（并行分析突发时实测：连接被重置或 HTTP 200+空 data），
+        // 间隔重试一次；仍失败返回 null，调用方按降级产出（静默吞掉会退化成整份 N/A 报告）
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                JsonNode data = JsonHttpClient.getJson(String.format(SNAPSHOT_URL, secid)).path("data");
+                if (data.isMissingNode() || data.isNull()) {
+                    log.warn("push2 snapshot empty data for {} (attempt {}, suspected rate-limit)", secid, attempt);
+                } else {
+                    FundamentalData fd = new FundamentalData();
+                    fd.code = data.path("f57").asText("");
+                    fd.name = data.path("f58").asText("");
+                    fd.industry = readText(data, "f127");
+                    fd.totalMarketCapYi = readYi(data, "f116");
+                    fd.floatMarketCapYi = readYi(data, "f117");
+                    fd.peTtm = readScaled(data, "f164");
+                    fd.peStatic = readScaled(data, "f163");
+                    fd.pb = readScaled(data, "f167");
+                    fd.roe = readDecimal(data, "f173");
+                    fd.grossMargin = readDecimal(data, "f186");
+                    fd.netMargin = readDecimal(data, "f187");
+                    fd.debtToAsset = readDecimal(data, "f188");
+                    fd.operatingRevenueYi = readYi(data, "f183");
+                    fillRatios(fd);
+                    return fd;
+                }
+            } catch (Exception e) {
+                log.warn("push2 snapshot request failed for {} (attempt {}): {}",
+                        secid, attempt, e.getMessage());
+            }
+            if (attempt < 2) {
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
         }
+        return null;
     }
 
     /** 用最新报告期主要指标补全 ROA 与流动/速动/现金比率；该接口失败不影响已取到的快照字段 */

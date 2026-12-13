@@ -149,7 +149,7 @@ public class PipelineService {
                 // 辩论段末位辩手：动作内递增轮次计数，驱动条件边轮转（原 debateAction 语义）
                 boolean lastDebater = spec.mode() == StageSpec.Mode.DEBATE && n == nodeIds.size() - 1;
                 graph.addNode(node.getNodeKey(),
-                        nodeAction(new DynamicPipelineAgent(node, agentFactory, run.metrics()), spec, lastDebater, run));
+                        nodeAction(new DynamicPipelineAgent(node, agentFactory, run), spec, lastDebater, run));
             }
             graph.addNode(spec.entryNode(), entryAction(spec, run));
             graph.addNode(spec.exitNode(), exitAction(spec, run));
@@ -254,7 +254,6 @@ public class PipelineService {
             }
             run.emit(GraphEvent.nodeStart(agent.getId(), label));
             long start = System.currentTimeMillis();
-            ToolCallChannel.bind(run);   // 节点内工具调用经此通道发 NODE_TOOL_CALL（同线程执行，finally 清理）
             try {
                 DynamicPipelineAgent.ExecutionResult result = agent.invoke(state);
                 long duration = System.currentTimeMillis() - start;
@@ -269,8 +268,6 @@ public class PipelineService {
                 run.metrics().recordTiming(agent.getId(), duration);
                 run.emit(GraphEvent.nodeError(agent.getId(), label, e.getMessage()));
                 return withRoundIncrement(Map.of(), spec, lastDebater, round);
-            } finally {
-                ToolCallChannel.clear();
             }
         };
         return AsyncNodeAction.node_async(action);

@@ -60,34 +60,34 @@ public class ReactAgentNodeFactory {
      * 按节点配置构建 ReactAgent（决策节点带结构化输出，见 isStructuredNode；
      * 结构化节点本就 propagateModelErrors=true，只需挂计量拦截器）
      */
-    public ReactAgent create(PipelineNode config, RunMetrics metrics) {
-        var b = base(config);
+    public ReactAgent create(PipelineNode config, GraphRunContext run) {
+        var b = base(config, run);
         if (isStructuredNode(config)) {
-            b.outputType(TradeDecision.class).interceptors(usageRecorder(config, metrics));
+            b.outputType(TradeDecision.class).interceptors(usageRecorder(config, run.metrics()));
         } else {
             // 链序：fallback 在外（最前=最外层），计量在最内层——兜底重试的调用也计入
-            b.interceptors(propagateErrors(config), usageRecorder(config, metrics));
+            b.interceptors(propagateErrors(config), usageRecorder(config, run.metrics()));
         }
-        recordModelInfo(config, metrics);
+        recordModelInfo(config, run.metrics());
         return b.toolCallLimits(toolMaxCalls, MAX_TOTAL_TOOL_CALLS).build();
     }
 
     /**
      * 构建纯文本输出的 ReactAgent——结构化解析失败时的降级路径（同样挂 interceptor）
      */
-    public ReactAgent createTextOnly(PipelineNode config, RunMetrics metrics) {
-        return base(config)
-                .interceptors(propagateErrors(config), usageRecorder(config, metrics))
+    public ReactAgent createTextOnly(PipelineNode config, GraphRunContext run) {
+        return base(config, run)
+                .interceptors(propagateErrors(config), usageRecorder(config, run.metrics()))
                 .toolCallLimits(toolMaxCalls, MAX_TOTAL_TOOL_CALLS).build();
     }
 
-    private Builder base(PipelineNode config) {
+    private Builder base(PipelineNode config, GraphRunContext run) {
         var b = ReactAgent.builder()
                 .name(config.getNodeKey())
                 .systemPrompt(config.getSystemPrompt())
                 .model(modelClientResolver.resolveChatModel(config.getNodeKey()));
 
-        ToolCallback[] tools = resolveTools(config);
+        ToolCallback[] tools = resolveTools(config, run);
         if (tools.length > 0) {
             b.tools(tools);
             log.debug("节点 [{}] 绑定工具: {}", config.getNodeKey(),
@@ -102,12 +102,12 @@ public class ReactAgentNodeFactory {
      * 未登记的 ID 跳过（花名册记 warn）；未配置时按 contextType 默认绑定
      * （消息面挂财联社快讯工具，其余不挂）。全部经遥测装饰器包裹（计时 + NODE_TOOL_CALL 事件）。
      */
-    ToolCallback[] resolveTools(PipelineNode config) {
+    ToolCallback[] resolveTools(PipelineNode config, GraphRunContext run) {
         if (isStructuredNode(config)) {
             return new ToolCallback[0];
         }
         return Arrays.stream(resolveRawTools(config))
-                .map(cb -> (ToolCallback) new ToolCallTelemetry(cb, config.getNodeKey()))
+                .map(cb -> (ToolCallback) new ToolCallTelemetry(cb, config.getNodeKey(), config.getDisplayName(), run))
                 .toArray(ToolCallback[]::new);
     }
 
