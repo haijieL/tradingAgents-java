@@ -14,8 +14,6 @@ import java.util.List;
  */
 public interface KlineDailyRepository extends JpaRepository<KlineDaily, KlineId> {
 
-    long countByCode(String code);
-
     void deleteByCode(String code);
 
     /**

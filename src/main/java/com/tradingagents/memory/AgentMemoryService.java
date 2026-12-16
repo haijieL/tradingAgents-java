@@ -156,27 +156,4 @@ public class AgentMemoryService {
         if (result.isEmpty()) return "";
         return "## 历史经验参考\n\n" + result;
     }
-
-    /**
-     * 简单召回（供对话工具使用）- 按股票过滤
-     */
-    public String recallByStock(String stockCode, String query, int topK) {
-        try {
-            List<Document> results = vectorStore.similaritySearch(
-                    SearchRequest.builder()
-                            .query(query)
-                            .topK(topK)
-                            .similarityThreshold(0.55)
-                            .filterExpression("stock_code == '" + stockCode + "'")
-                            .build());
-
-            if (results == null || results.isEmpty()) return "";
-            return results.stream()
-                    .map(Document::getText)
-                    .collect(Collectors.joining("\n---\n", "## 历史经验参考\n", ""));
-        } catch (Exception e) {
-            log.warn("Memory recall failed: {}", e.getMessage());
-            return "";
-        }
-    }
 }

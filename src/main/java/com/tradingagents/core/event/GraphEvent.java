@@ -15,7 +15,7 @@ public record GraphEvent(
     public enum EventType {
         GRAPH_START,        // 分析开始
         MEMORY_RECALL,      // 经验记忆召回
-        DATA_WARNING,       // 数据警告 (如K线同步失败)
+        DATA_WARNING,       // 数据警告 (契约面保留,当前无发射点)
         NODE_START,         // 节点开始执行
         NODE_TOOL_CALL,     // 节点执行中的单次工具调用 (nodeName=工具ID, data=耗时/返回长度)
         NODE_COMPLETE,      // 节点完成
@@ -28,10 +28,6 @@ public record GraphEvent(
 
     public static GraphEvent memoryRecall(String stockCode, String memories) {
         return new GraphEvent(EventType.MEMORY_RECALL, null, "经验记忆召回", memories, LocalDateTime.now());
-    }
-
-    public static GraphEvent warning(String stockCode, String message) {
-        return new GraphEvent(EventType.DATA_WARNING, "DATA_SYNC", "数据警告", message, LocalDateTime.now());
     }
 
     public static GraphEvent nodeStart(String nodeId, String nodeName) {
