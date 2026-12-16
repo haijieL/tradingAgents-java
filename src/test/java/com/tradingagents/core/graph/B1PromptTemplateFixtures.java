@@ -104,7 +104,7 @@ final class B1PromptTemplateFixtures {
 
             {{research_decision_or_empty}}{{if(debate_history_text)}}{{nl}}{{nl}}=== 多空辩论记录 ===
 
-            {{debate_history_text}}{{endif}}{{if(market_report)}}{{nl}}{{nl}}=== 技术面分析 ===
+            {{debate_history_text}}{{endif}}{{if(trade_decision)}}{{nl}}{{nl}}=== 交易员的交易计划（待你裁定） ==={{nl}}{{trade_decision}}{{endif}}{{if(market_report)}}{{nl}}{{nl}}=== 技术面分析 ===
 
             {{market_report}}
 

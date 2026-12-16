@@ -241,7 +241,7 @@ const reportSections = computed(() => {
     { key: 'social', label: '情绪面', content: r.socialReport },
     { key: 'fundamental', label: '基本面', content: r.fundamentalReport },
     { key: 'debate', label: '辩论裁定', content: r.researchDecision },
-    { key: 'risk', label: '风控审查', content: r.tradeDecision }
+    { key: 'risk', label: '交易计划', content: r.tradeDecision }
   ]
 })
 

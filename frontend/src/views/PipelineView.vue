@@ -64,6 +64,7 @@
             <el-option label="投资决策 (四份研报)" value="DECISION" />
             <el-option label="交易计划 (决策+技术面)" value="TRADER" />
             <el-option label="风控决策 (全部上下文)" value="RISK" />
+            <el-option label="最终决策 (全部上下文)" value="CIO" />
             <el-option label="自定义 (所有可用数据)" value="CUSTOM" />
           </el-select>
         </el-form-item>
@@ -127,7 +128,7 @@ const stages = computed(() => {
 function contextLabel(type) {
   const map = {
     ANALYST_MARKET: '技术面', ANALYST_NEWS: '消息面', ANALYST_SOCIAL: '情绪面',
-    ANALYST_FUNDAMENTAL: '基本面', DEBATE: '辩论', DECISION: '决策', TRADER: '计划', RISK: '风控', CUSTOM: '自定义'
+    ANALYST_FUNDAMENTAL: '基本面', DEBATE: '辩论', DECISION: '决策', TRADER: '计划', RISK: '风控', CIO: '最终决策', CUSTOM: '自定义'
   }
   return map[type] || type
 }
@@ -138,6 +139,7 @@ function contextClass(type) {
   if (type === 'DECISION') return 'ctx-decision'
   if (type === 'TRADER') return 'ctx-trader'
   if (type === 'RISK') return 'ctx-risk'
+  if (type === 'CIO') return 'ctx-decision'
   return 'ctx-custom'
 }
 
