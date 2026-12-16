@@ -63,28 +63,43 @@ public class DynamicPipelineAgent {
 
     /**
      * 决策节点：优先结构化输出（direction/confidence 写入 state 键），
-     * 解析失败降级为纯文本调用（reasoning 文本走 outputKey 路由）。
+     * 产出不合格（空白/无标题/英文旁白）或解析失败降级为纯文本调用（report 文本走 outputKey 路由）。
      */
     private String callStructuredWithFallback(ReactAgent agent, String userPrompt,
                                               Map<String, Object> data, Map<String, Object> writes)
             throws com.alibaba.cloud.ai.graph.exception.GraphRunnerException {
         try {
-            TradeDecision decision = agent.callStructured(userPrompt, TradeDecision.class);
-            if (decision != null && decision.reasoning() != null && !decision.reasoning().isBlank()) {
-                if (decision.direction() != null && !decision.direction().isBlank()) {
-                    writes.put(StateKeys.TRADE_DECISION_DIRECTION, decision.direction());
-                }
-                if (decision.confidence() != null) {
-                    writes.put(StateKeys.TRADE_DECISION_CONFIDENCE, decision.confidence());
-                }
-                return decision.reasoning();
+            StructuredVerdict verdict = StructuredVerdict.of(agent.callStructured(userPrompt, TradeDecision.class));
+            if (verdict.rejectReason() == null) {
+                writes.putAll(verdict.stateWrites());
+                return verdict.report();
             }
-            log.warn("PipelineAgent [{}] structured output incomplete (reasoning blank), falling back to plain text", getId());
+            log.warn("PipelineAgent [{}] structured output rejected ({}), falling back to plain text",
+                    getId(), verdict.rejectReason());
         } catch (Exception e) {
             log.warn("PipelineAgent [{}] structured output failed, falling back to plain text: {}",
                     getId(), e.getMessage());
         }
         return agentFactory.createTextOnly(config, run).call(userPrompt).getText();
+    }
+
+    /** 结构化产出判定结果：合格=正文+state 写入；不合格=拒绝原因（正文/写入为 null） */
+    record StructuredVerdict(String report, Map<String, Object> stateWrites, String rejectReason) {
+
+        static StructuredVerdict of(TradeDecision decision) {
+            String rejectReason = decision == null ? "null" : ReportQuality.rejectReason(decision.report());
+            if (rejectReason != null) {
+                return new StructuredVerdict(null, null, rejectReason);
+            }
+            Map<String, Object> writes = new LinkedHashMap<>();
+            if (decision.direction() != null && !decision.direction().isBlank()) {
+                writes.put(StateKeys.TRADE_DECISION_DIRECTION, DecisionDirections.normalizeOrUnknown(decision.direction()));
+            }
+            if (decision.confidence() != null) {
+                writes.put(StateKeys.TRADE_DECISION_CONFIDENCE, decision.confidence());
+            }
+            return new StructuredVerdict(decision.report(), writes, null);
+        }
     }
 
     /** 原 handleOutput 的路由表；未知 contextType 保留原 fallback 链语义（读当前状态判定） */
